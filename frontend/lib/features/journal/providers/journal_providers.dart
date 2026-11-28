@@ -43,6 +43,9 @@ DateTime journalWeekMonday(DateTime date) {
   return journalAddDays(norm, -(norm.weekday - 1));
 }
 
+/// Canonical `YYYY-MM-DD` cache key for the Monday of the ISO week containing [date].
+String journalWeekKey(DateTime date) => journalDateKey(journalWeekMonday(date));
+
 /// Currently selected calendar day in the Journal.
 final journalDateProvider = StateProvider<DateTime>(
   (ref) => normalizeJournalDate(DateTime.now()),
@@ -98,6 +101,11 @@ class JournalDayByDateNotifier
       } else {
         await repo.batchDeleteLogs(logIds.toList());
       }
+      ref.invalidate(
+        journalWeekLoggedDaysProvider(
+          journalWeekKey(parseJournalDateKey(arg)),
+        ),
+      );
       ref.invalidate(dashboardProvider);
       return null;
     } catch (e) {
@@ -114,11 +122,12 @@ final journalDayByDateProvider =
   JournalDayByDateNotifier.new,
 );
 
-/// Returns YYYY-MM-DD keys of days in the week starting at [monday] that have logged entries.
+/// Cached per-week set of `YYYY-MM-DD` keys that have logged entries,
+/// keyed by the Monday `YYYY-MM-DD` (`weekStartKey`). Kept alive in memory
+/// across week swipes and invalidated only on mutations or explicit refresh.
 final journalWeekLoggedDaysProvider =
-    FutureProvider.family<Set<String>, DateTime>((ref, monday) async {
-  // Re-evaluate automatically whenever dashboard data is invalidated after log mutations.
-  ref.watch(dashboardProvider);
+    FutureProvider.family<Set<String>, String>((ref, weekStartKey) async {
+  final monday = parseJournalDateKey(weekStartKey);
   final sunday = journalAddDays(monday, 6);
   final summary = await ref
       .watch(dashboardRepositoryProvider)
@@ -141,8 +150,28 @@ void _ensureDayPrefetched(WidgetRef ref, DateTime date) {
   }
 }
 
-/// Silently prefetches `D-1`, `D+1` immediately, then `D-2`, `D+2` shortly after,
-/// plus neighboring week logged-day outlines when near a week boundary.
+/// Silently ensures logged-day indicators for the week of [monday] are cached.
+void _ensureWeekPrefetched(WidgetRef ref, DateTime monday) {
+  final key = journalWeekKey(monday);
+  final provider = journalWeekLoggedDaysProvider(key);
+  final current = ref.read(provider);
+  if (current.hasError && !current.isLoading) {
+    ref.invalidate(provider);
+    ref.read(provider);
+  }
+}
+
+/// Silently prefetches logged-day indicators for `W`, `W - 1`, and `W + 1`
+/// so neighboring week pills arrive already styled with zero pop-in.
+void prefetchJournalWeeks(WidgetRef ref, DateTime anyDateInWeek) {
+  final monday = journalWeekMonday(anyDateInWeek);
+  _ensureWeekPrefetched(ref, monday);
+  _ensureWeekPrefetched(ref, journalAddDays(monday, -7));
+  _ensureWeekPrefetched(ref, journalAddDays(monday, 7));
+}
+
+/// Silently prefetches `D-1`, `D+1` immediately, `W-1`, `W`, `W+1` week indicators,
+/// then `D-2`, `D+2` shortly after.
 void prefetchJournalNeighbors(
   WidgetRef ref,
   DateTime centerDate, {
@@ -150,24 +179,14 @@ void prefetchJournalNeighbors(
 }) {
   final norm = normalizeJournalDate(centerDate);
 
-  // Immediate neighbors first so any finger touch starts with warm data.
+  // Immediate day neighbors first so any finger touch starts with warm data.
   _ensureDayPrefetched(ref, journalAddDays(norm, -1));
   _ensureDayPrefetched(ref, journalAddDays(norm, 1));
 
-  // Ensure current week and adjacent week near Monday/Sunday boundaries are warm.
-  final currentMonday = journalWeekMonday(norm);
-  ref.read(journalWeekLoggedDaysProvider(currentMonday));
-  if (norm.weekday <= 2) {
-    ref.read(
-      journalWeekLoggedDaysProvider(journalAddDays(currentMonday, -7)),
-    );
-  } else if (norm.weekday >= 6) {
-    ref.read(
-      journalWeekLoggedDaysProvider(journalAddDays(currentMonday, 7)),
-    );
-  }
+  // Always warm current week + previous and next week indicators (zero pop-in).
+  prefetchJournalWeeks(ref, norm);
 
-  // Secondary neighbors (D-2, D+2) slightly staggered so immediate neighbors win bandwidth.
+  // Secondary day neighbors (D-2, D+2) slightly staggered so immediate neighbors win bandwidth.
   Future<void>.delayed(const Duration(milliseconds: 90), () {
     if (isStillRelevant != null && !isStillRelevant()) return;
     _ensureDayPrefetched(ref, journalAddDays(norm, -2));

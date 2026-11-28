@@ -664,6 +664,9 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       ref.invalidate(
         journalDayByDateProvider(journalDateKey(widget.targetDate)),
       );
+      ref.invalidate(
+        journalWeekLoggedDaysProvider(journalWeekKey(widget.targetDate)),
+      );
       ref.invalidate(fullMetricContextProvider);
       ref.invalidate(foodSuggestionsProvider);
       if (!mounted) return;

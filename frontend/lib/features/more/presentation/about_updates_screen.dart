@@ -174,6 +174,7 @@ class _AboutUpdatesScreenState extends ConsumerState<AboutUpdatesScreen> {
   void _refreshLocalCache() {
     ref.invalidate(dashboardProvider);
     ref.invalidate(journalDayByDateProvider);
+    ref.invalidate(journalWeekLoggedDaysProvider);
     ref.invalidate(fullMetricContextProvider);
     ref.invalidate(recipesListProvider);
     ref.invalidate(foodSuggestionsProvider);

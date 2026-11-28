@@ -384,6 +384,9 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
       _ref.invalidate(
         journalDayByDateProvider(journalDateKey(state.targetDate)),
       );
+      _ref.invalidate(
+        journalWeekLoggedDaysProvider(journalWeekKey(state.targetDate)),
+      );
       _ref.invalidate(dashboardProvider);
       _ref.invalidate(fullMetricContextProvider);
       _ref.invalidate(foodSuggestionsProvider);

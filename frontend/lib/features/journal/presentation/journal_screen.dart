@@ -32,11 +32,18 @@ class JournalScreen extends ConsumerStatefulWidget {
 
 class _JournalScreenState extends ConsumerState<JournalScreen> {
   static const int _kInitialPage = 10000;
+  static const int _kInitialWeekPage = 5000;
 
   late final DateTime _anchorDate;
-  late final PageController _pageController;
+  late final DateTime _anchorWeekMonday;
+  late final PageController _dayPageController;
+  late final PageController _weekPageController;
   late int _displayedPage;
-  int? _programmaticTargetPage;
+  late int _displayedWeekPage;
+
+  bool _isSyncingPageControllers = false;
+  int? _programmaticDayTargetPage;
+  int? _programmaticWeekTargetPage;
 
   final Set<String> _selectedIds = {};
   BatchActionType? _pendingBatchAction;
@@ -51,10 +58,14 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
   void initState() {
     super.initState();
     _anchorDate = normalizeJournalDate(DateTime.now());
+    _anchorWeekMonday = journalWeekMonday(_anchorDate);
     final initialDate = normalizeJournalDate(ref.read(journalDateProvider));
     _displayedPage = _pageForDate(initialDate);
-    _pageController = PageController(initialPage: _displayedPage);
-    _pageController.addListener(_onPageScroll);
+    _displayedWeekPage = _weekPageForDate(initialDate);
+
+    _dayPageController = PageController(initialPage: _displayedPage);
+    _weekPageController = PageController(initialPage: _displayedWeekPage);
+    _dayPageController.addListener(_onDayPageScroll);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -64,8 +75,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
   @override
   void dispose() {
-    _pageController.removeListener(_onPageScroll);
-    _pageController.dispose();
+    _dayPageController.removeListener(_onDayPageScroll);
+    _dayPageController.dispose();
+    _weekPageController.dispose();
     _sharedScrollOffset.dispose();
     super.dispose();
   }
@@ -75,6 +87,15 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
   DateTime _dateForPage(int page) =>
       journalAddDays(_anchorDate, page - _kInitialPage);
+
+  int _weekPageForDate(DateTime date) {
+    final monday = journalWeekMonday(date);
+    final daysDiff = journalDaysBetween(_anchorWeekMonday, monday);
+    return _kInitialWeekPage + (daysDiff ~/ 7);
+  }
+
+  DateTime _mondayForWeekPage(int weekPage) =>
+      journalAddDays(_anchorWeekMonday, (weekPage - _kInitialWeekPage) * 7);
 
   void _schedulePrefetch(DateTime centerDate) {
     final targetKey = journalDateKey(centerDate);
@@ -86,9 +107,61 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     );
   }
 
-  void _onPageScroll() {
-    if (!_pageController.hasClients || _programmaticTargetPage != null) return;
-    final rawPage = _pageController.page;
+  void _syncDayControllerTo(int targetDayPage, {required bool animate}) {
+    if (!_dayPageController.hasClients) return;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (animate && !disableAnim) {
+      _programmaticDayTargetPage = targetDayPage;
+      _dayPageController
+          .animateToPage(
+            targetDayPage,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (_programmaticDayTargetPage == targetDayPage) {
+          _programmaticDayTargetPage = null;
+        }
+      });
+    } else {
+      _isSyncingPageControllers = true;
+      _programmaticDayTargetPage = null;
+      _dayPageController.jumpToPage(targetDayPage);
+      _isSyncingPageControllers = false;
+    }
+  }
+
+  void _syncWeekControllerTo(int targetWeekPage, {required bool animate}) {
+    if (!_weekPageController.hasClients) return;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (animate && !disableAnim) {
+      _programmaticWeekTargetPage = targetWeekPage;
+      _weekPageController
+          .animateToPage(
+            targetWeekPage,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (_programmaticWeekTargetPage == targetWeekPage) {
+          _programmaticWeekTargetPage = null;
+        }
+      });
+    } else {
+      _isSyncingPageControllers = true;
+      _programmaticWeekTargetPage = null;
+      _weekPageController.jumpToPage(targetWeekPage);
+      _isSyncingPageControllers = false;
+    }
+  }
+
+  void _onDayPageScroll() {
+    if (_isSyncingPageControllers ||
+        !_dayPageController.hasClients ||
+        _programmaticDayTargetPage != null) {
+      return;
+    }
+    final rawPage = _dayPageController.page;
     if (rawPage == null) return;
     final rounded = rawPage.round();
     if (rounded == _displayedPage) return;
@@ -101,12 +174,19 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     }
     ref.read(journalDateProvider.notifier).state = nextDate;
     _schedulePrefetch(nextDate);
+
+    final targetWeekPage = _weekPageForDate(nextDate);
+    if (targetWeekPage != _displayedWeekPage) {
+      _displayedWeekPage = targetWeekPage;
+      _syncWeekControllerTo(targetWeekPage, animate: true);
+    }
   }
 
-  void _onPageChanged(int index) {
-    if (_programmaticTargetPage != null) {
-      if (index == _programmaticTargetPage) {
-        _programmaticTargetPage = null;
+  void _onDayPageChanged(int index) {
+    if (_isSyncingPageControllers) return;
+    if (_programmaticDayTargetPage != null) {
+      if (index == _programmaticDayTargetPage) {
+        _programmaticDayTargetPage = null;
       } else {
         return;
       }
@@ -120,39 +200,67 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     }
     ref.read(journalDateProvider.notifier).state = nextDate;
     _schedulePrefetch(nextDate);
+
+    final targetWeekPage = _weekPageForDate(nextDate);
+    if (targetWeekPage != _displayedWeekPage) {
+      _displayedWeekPage = targetWeekPage;
+      _syncWeekControllerTo(targetWeekPage, animate: true);
+    }
+  }
+
+  void _onWeekPageChanged(int newWeekIndex) {
+    if (_isSyncingPageControllers) return;
+    if (_programmaticWeekTargetPage != null) {
+      if (newWeekIndex == _programmaticWeekTargetPage) {
+        _programmaticWeekTargetPage = null;
+      }
+      return;
+    }
+    if (newWeekIndex == _displayedWeekPage) return;
+
+    _displayedWeekPage = newWeekIndex;
+    final today = normalizeJournalDate(DateTime.now());
+    final targetMonday = _mondayForWeekPage(newWeekIndex);
+    final todayMonday = journalWeekMonday(today);
+    final currentWeekday = ref.read(journalDateProvider).weekday;
+
+    final targetDate = targetMonday == todayMonday
+        ? today
+        : journalAddDays(targetMonday, currentWeekday - 1);
+    final targetDayPage = _pageForDate(targetDate);
+
+    _displayedPage = targetDayPage;
+    HapticFeedback.selectionClick();
+    if (_selectedIds.isNotEmpty) {
+      setState(() => _selectedIds.clear());
+    }
+    ref.read(journalDateProvider.notifier).state = targetDate;
+
+    // Jump timeline directly to the new week's day (no 7-page stutter).
+    _syncDayControllerTo(targetDayPage, animate: false);
+    _schedulePrefetch(targetDate);
   }
 
   void _navigateToDate(DateTime nextDate) {
     final normNext = normalizeJournalDate(nextDate);
-    final targetPage = _pageForDate(normNext);
-    final delta = (targetPage - _displayedPage).abs();
+    final targetDayPage = _pageForDate(normNext);
+    final targetWeekPage = _weekPageForDate(normNext);
+    final dayDelta = (targetDayPage - _displayedPage).abs();
+    final weekDelta = (targetWeekPage - _displayedWeekPage).abs();
 
     if (_selectedIds.isNotEmpty) {
       setState(() => _selectedIds.clear());
     }
-    _displayedPage = targetPage;
+    _displayedPage = targetDayPage;
+    _displayedWeekPage = targetWeekPage;
     ref.read(journalDateProvider.notifier).state = normNext;
     _schedulePrefetch(normNext);
 
-    if (!_pageController.hasClients || delta == 0) return;
-
-    final disableAnim = MediaQuery.disableAnimationsOf(context);
-    if (delta <= 7 && !disableAnim) {
-      _programmaticTargetPage = targetPage;
-      _pageController
-          .animateToPage(
-            targetPage,
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
-          )
-          .whenComplete(() {
-        if (_programmaticTargetPage == targetPage) {
-          _programmaticTargetPage = null;
-        }
-      });
-    } else {
-      _programmaticTargetPage = null;
-      _pageController.jumpToPage(targetPage);
+    if (weekDelta > 0) {
+      _syncWeekControllerTo(targetWeekPage, animate: weekDelta <= 2);
+    }
+    if (dayDelta > 0) {
+      _syncDayControllerTo(targetDayPage, animate: dayDelta <= 7);
     }
   }
 
@@ -225,8 +333,12 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
         );
       }
       ref.invalidate(journalDayByDateProvider(journalDateKey(targetDate)));
+      ref.invalidate(journalWeekLoggedDaysProvider(journalWeekKey(targetDate)));
       if (action == BatchActionType.move && sourceDate != null) {
         ref.invalidate(journalDayByDateProvider(journalDateKey(sourceDate)));
+        ref.invalidate(
+          journalWeekLoggedDaysProvider(journalWeekKey(sourceDate)),
+        );
       }
       ref.invalidate(dashboardProvider);
       if (!mounted) return;
@@ -273,6 +385,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       setState(() => _selectedIds.clear());
       for (final d in selectedDates) {
         ref.invalidate(journalDayByDateProvider(journalDateKey(d)));
+        ref.invalidate(journalWeekLoggedDaysProvider(journalWeekKey(d)));
       }
       ref.invalidate(dashboardProvider);
       if (!mounted) return;
@@ -357,6 +470,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             targetDate: targetDate,
           );
       ref.invalidate(journalDayByDateProvider(journalDateKey(targetDate)));
+      ref.invalidate(journalWeekLoggedDaysProvider(journalWeekKey(targetDate)));
       ref.invalidate(dashboardProvider);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -390,6 +504,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             targetDate: targetDate,
           );
       ref.invalidate(journalDayByDateProvider(journalDateKey(targetDate)));
+      ref.invalidate(journalWeekLoggedDaysProvider(journalWeekKey(targetDate)));
       ref.invalidate(dashboardProvider);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -747,6 +862,11 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
     if (updated == true) {
       ref.invalidate(journalDayByDateProvider(item.loggedDate));
+      ref.invalidate(
+        journalWeekLoggedDaysProvider(
+          journalWeekKey(parseJournalDateKey(item.loggedDate)),
+        ),
+      );
       ref.invalidate(dashboardProvider);
       ref.invalidate(foodSuggestionsProvider);
     }
@@ -755,28 +875,23 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen<DateTime>(journalDateProvider, (prev, next) {
-      final targetPage = _pageForDate(next);
-      if (targetPage == _displayedPage) return;
-      final delta = (targetPage - _displayedPage).abs();
-      _displayedPage = targetPage;
+      final targetDayPage = _pageForDate(next);
+      final targetWeekPage = _weekPageForDate(next);
+      if (targetDayPage == _displayedPage &&
+          targetWeekPage == _displayedWeekPage) {
+        return;
+      }
+      final dayDelta = (targetDayPage - _displayedPage).abs();
+      final weekDelta = (targetWeekPage - _displayedWeekPage).abs();
+      _displayedPage = targetDayPage;
+      _displayedWeekPage = targetWeekPage;
       _schedulePrefetch(next);
-      if (!_pageController.hasClients) return;
-      if (delta <= 7 && !MediaQuery.disableAnimationsOf(context)) {
-        _programmaticTargetPage = targetPage;
-        _pageController
-            .animateToPage(
-              targetPage,
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutCubic,
-            )
-            .whenComplete(() {
-          if (_programmaticTargetPage == targetPage) {
-            _programmaticTargetPage = null;
-          }
-        });
-      } else {
-        _programmaticTargetPage = null;
-        _pageController.jumpToPage(targetPage);
+
+      if (weekDelta > 0) {
+        _syncWeekControllerTo(targetWeekPage, animate: weekDelta <= 2);
+      }
+      if (dayDelta > 0) {
+        _syncDayControllerTo(targetDayPage, animate: dayDelta <= 7);
       }
     });
 
@@ -809,19 +924,8 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             .format(selectedDayOnly)
             .toUpperCase();
 
-    final weekMonday = journalWeekMonday(selectedDayOnly);
-    final weekLoggedDaysAsync =
-        ref.watch(journalWeekLoggedDaysProvider(weekMonday));
-    final loggedDayKeys = <String>{
-      ...(weekLoggedDaysAsync.valueOrNull ?? const <String>{}),
-    };
-    if (activeDay != null) {
-      if (entries.isNotEmpty) {
-        loggedDayKeys.add(selectedKey);
-      } else {
-        loggedDayKeys.remove(selectedKey);
-      }
-    }
+    final bool? selectedDayHasLogsOverride =
+        activeDay != null ? entries.isNotEmpty : null;
 
     const headerSurfaceColor = Color(0xFF121317);
 
@@ -946,10 +1050,13 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                 child: Column(
                   children: [
                     WeekDateStrip(
+                      pageController: _weekPageController,
+                      anchorWeekMonday: _anchorWeekMonday,
+                      initialWeekPage: _kInitialWeekPage,
                       selectedDate: selectedDayOnly,
-                      showHeaderRow: false,
-                      loggedDayKeys: loggedDayKeys,
+                      selectedDayHasLogsOverride: selectedDayHasLogsOverride,
                       onDateSelected: _navigateToDate,
+                      onWeekPageChanged: _onWeekPageChanged,
                     ),
                     const SizedBox(height: 11),
                     Padding(
@@ -974,10 +1081,10 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                 child: ScrollConfiguration(
                   behavior: const _JournalSwipeScrollBehavior(),
                   child: PageView.builder(
-                    controller: _pageController,
+                    controller: _dayPageController,
                     allowImplicitScrolling: true,
                     physics: const PageScrollPhysics(),
-                    onPageChanged: _onPageChanged,
+                    onPageChanged: _onDayPageChanged,
                     itemBuilder: (context, pageIndex) {
                       final pageDate = _dateForPage(pageIndex);
                       final pageDateKey = journalDateKey(pageDate);
@@ -1312,8 +1419,9 @@ class _JournalDayPageState extends ConsumerState<_JournalDayPage> {
       color: AppColors.calories,
       backgroundColor: AppColors.surface,
       onRefresh: () async {
-        final monday = journalWeekMonday(widget.date);
-        ref.invalidate(journalWeekLoggedDaysProvider(monday));
+        ref.invalidate(
+          journalWeekLoggedDaysProvider(journalWeekKey(widget.date)),
+        );
         final _ =
             await ref.refresh(journalDayByDateProvider(widget.dateKey).future);
       },
