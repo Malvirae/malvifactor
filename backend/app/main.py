@@ -10,8 +10,10 @@ import app.models  # noqa: F401
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, Base, engine, get_db
+from app.core.timezone import to_local_date
 from app.models.tracking import TargetHistory, WeeklyCheckin
 from app.models.user import User, UserProfile
+from app.services.tdee_engine import recalculate_weight_trends
 
 
 async def _backfill_target_history() -> None:
@@ -70,7 +72,7 @@ async def _backfill_target_history() -> None:
                 session.add(
                     TargetHistory(
                         user_id=profile.user_id,
-                        effective_from=user.created_at.date(),
+                        effective_from=to_local_date(user.created_at),
                         target_kcal=profile.current_calorie_target,
                         target_protein_g=profile.current_protein_g,
                         target_fat_g=profile.current_fat_g,
@@ -84,6 +86,41 @@ async def _backfill_target_history() -> None:
             await session.commit()
 
 
+async def _backfill_weight_trends_and_goal_starts() -> None:
+    """Idempotently refresh EWMA weight trends and backfill goal_start_weight_kg / goal_started_at."""
+    async with AsyncSessionLocal() as session:
+        profiles_res = await session.execute(
+            select(UserProfile, User).join(User, User.id == UserProfile.user_id)
+        )
+        rows = profiles_res.all()
+        updated_profile = False
+
+        for profile, user in rows:
+            logs = await recalculate_weight_trends(
+                session, profile.user_id, commit=False
+            )
+            if profile.goal_start_weight_kg is None or profile.goal_started_at is None:
+                if logs:
+                    first_w = logs[0]
+                    if profile.goal_start_weight_kg is None:
+                        profile.goal_start_weight_kg = round(
+                            first_w.trend_weight_kg
+                            if first_w.trend_weight_kg is not None
+                            else first_w.weight_kg,
+                            2,
+                        )
+                        updated_profile = True
+                    if profile.goal_started_at is None:
+                        profile.goal_started_at = to_local_date(first_w.measured_at)
+                        updated_profile = True
+                elif profile.goal_started_at is None:
+                    profile.goal_started_at = to_local_date(user.created_at)
+                    updated_profile = True
+
+        if updated_profile or session.dirty:
+            await session.commit()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Create database tables, pg_trgm extension, and indexes on startup."""
@@ -93,6 +130,18 @@ async def lifespan(_: FastAPI):
             text(
                 "ALTER TABLE user_profiles "
                 "ADD COLUMN IF NOT EXISTS target_weight_kg DOUBLE PRECISION;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE user_profiles "
+                "ADD COLUMN IF NOT EXISTS goal_start_weight_kg DOUBLE PRECISION;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE user_profiles "
+                "ADD COLUMN IF NOT EXISTS goal_started_at DATE;"
             )
         )
         await conn.execute(
@@ -153,6 +202,7 @@ async def lifespan(_: FastAPI):
             )
         )
     await _backfill_target_history()
+    await _backfill_weight_trends_and_goal_starts()
     yield
     await engine.dispose()
 

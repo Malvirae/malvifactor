@@ -9,6 +9,7 @@ from sqlalchemy.orm import joinedload
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
+from app.core.timezone import local_now, local_today
 from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import FoodLog
 from app.models.user import User
@@ -125,8 +126,8 @@ async def get_food_suggestions(
     db: AsyncSession = Depends(get_db),
 ) -> FoodSuggestionsResponse:
     """Return habitual time-window picks (±90 min over 90d) and recent foods/recipes."""
-    resolved_hour = target_hour if target_hour is not None else datetime.now().hour
-    today = date.today()
+    resolved_hour = target_hour if target_hour is not None else local_now().hour
+    today = local_today()
     min_window_date = today - timedelta(days=90)
 
     logs_res = await db.execute(
@@ -766,7 +767,7 @@ async def search_foods_grouped(
         )
 
     norm_query = normalize_search_text(query_text)
-    today = date.today()
+    today = local_today()
 
     history_section: GroupedFoodSection | None = None
     custom_section: GroupedFoodSection | None = None

@@ -34,15 +34,15 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
   Widget build(BuildContext context) {
     final safeKcalTarget = widget.targets.kcal <= 0 ? 1.0 : widget.targets.kcal;
     final kcalProgress = (widget.totals.kcal / safeKcalTarget).clamp(0.0, 1.0);
-    final isOverKcal =
-        widget.totals.kcal > widget.targets.kcal && widget.targets.kcal > 0;
-    final clampedRemainingKcal =
-        (widget.targets.kcal - widget.totals.kcal).clamp(0.0, double.infinity);
+    final targetKcalInt = widget.targets.kcal.round();
+    final consumedKcalInt = widget.totals.kcal.round();
+    final remainingKcalInt = targetKcalInt - consumedKcalInt;
+    final isOverKcal = remainingKcalInt < 0 && targetKcalInt > 0;
 
-    final centerValue = _showRemaining
-        ? clampedRemainingKcal.round()
-        : widget.totals.kcal.round();
-    final centerLabel = _showRemaining ? 'Restantes' : 'Consommées';
+    final centerValue = _showRemaining ? remainingKcalInt : consumedKcalInt;
+    final centerLabel = _showRemaining
+        ? (isOverKcal ? 'Au-dessus' : 'Restantes')
+        : 'Consommées';
 
     return Container(
       decoration: AppTheme.gradientCardDecoration(
@@ -65,8 +65,8 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
             children: [
               Expanded(
                 child: _SideMetric(
-                  value: clampedRemainingKcal.round().toString(),
-                  label: 'Restant',
+                  value: remainingKcalInt.toString(),
+                  label: isOverKcal ? 'Au-dessus' : 'Restant',
                   color: isOverKcal ? AppColors.error : AppColors.textPrimary,
                 ),
               ),
@@ -264,11 +264,13 @@ class _CompactMacroColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     final safeTarget = target <= 0 ? 1.0 : target;
     final ratio = (consumed / safeTarget).clamp(0.0, 1.0);
-    final isOver = consumed > target && target > 0;
-    final clampedRemaining = (target - consumed).clamp(0.0, double.infinity);
+    final targetInt = target.round();
+    final consumedInt = consumed.round();
+    final remainingInt = targetInt - consumedInt;
+    final isOver = remainingInt < 0 && targetInt > 0;
     final displayText = showRemaining
-        ? '${clampedRemaining.round()}g rest.'
-        : '${consumed.round()} / ${target.round()}g';
+        ? (isOver ? '${remainingInt}g' : '${remainingInt}g rest.')
+        : '$consumedInt / ${targetInt}g';
 
     return Column(
       children: [

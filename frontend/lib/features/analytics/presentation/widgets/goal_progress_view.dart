@@ -57,12 +57,10 @@ class _GoalProgressDetailViewState
     final firstHistoryWeight =
         allRecordedWeights.isNotEmpty ? allRecordedWeights.first.value : null;
 
-    // Resolve target weight: explicit profile target, or maintenance baseline / 12-week target.
-    final fallbackTarget = profile.goalType == 'maintain'
-        ? (firstHistoryWeight ?? currentWeight ?? 70.0)
-        : ((currentWeight ?? 70.0) + profile.targetRateKgPerWeek * 12.0);
-    final targetWeight = profile.targetWeightKg ?? fallbackTarget;
-    final startWeight = firstHistoryWeight ?? currentWeight ?? targetWeight;
+    // Never invent a moving target when profile.targetWeightKg is unset.
+    final double? targetWeight = profile.targetWeightKg;
+    final double? startWeight =
+        profile.goalStartWeightKg ?? firstHistoryWeight ?? currentWeight;
 
     final windowPoints = sliceOrPadAnalyticsWindow(points, range);
 
@@ -71,7 +69,7 @@ class _GoalProgressDetailViewState
       windowPoints: windowPoints,
       pickWeight: _pickWeight,
       goalType: profile.goalType,
-      targetWeight: targetWeight,
+      targetWeight: targetWeight ?? startWeight ?? currentWeight ?? 70.0,
       weeklyBuckets: windowPoints.length > 30,
     );
 
@@ -93,45 +91,72 @@ class _GoalProgressDetailViewState
     );
 
     // Metrics for Analyses & Données
-    final diffToTarget =
-        currentWeight != null ? currentWeight - targetWeight : null;
+    final diffToTarget = (currentWeight != null && targetWeight != null)
+        ? currentWeight - targetWeight
+        : null;
     final weeklyRate = _computeModeWeeklyRate(points, _pickWeight);
 
     // Journal regularity over last 7 days
     final last7Points =
         points.length > 7 ? points.sublist(points.length - 7) : points;
     final logged7Count = last7Points.where((p) => p.intakeKcal > 0).length;
-    final regularityPct =
-        last7Points.isEmpty ? 0 : ((logged7Count / last7Points.length) * 100).round();
+    final regularityPct = last7Points.isEmpty
+        ? 0
+        : ((logged7Count / last7Points.length) * 100).round();
+
+    final isGoalReached = targetWeight != null &&
+        currentWeight != null &&
+        ((profile.goalType == 'lose' && currentWeight <= targetWeight) ||
+            (profile.goalType == 'gain' && currentWeight >= targetWeight));
 
     // Stability (days within ±0.5kg in maintain) or ETA projection (lose/gain)
     String stabilityTitle;
     String stabilityValue;
     String stabilityDesc;
     if (profile.goalType == 'maintain') {
-      final inZoneDays = windowPoints.where((p) {
-        final w = _pickWeight(p);
-        return w != null && (w - targetWeight).abs() <= 0.5;
-      }).length;
-      final totalWeighed =
-          windowPoints.where((p) => _pickWeight(p) != null).length;
       stabilityTitle = 'Stabilité dans la cible';
-      stabilityValue = totalWeighed > 0 ? '$inZoneDays / $totalWeighed j' : '-- j';
-      stabilityDesc =
-          'Nombre de jours pesés dans la zone de maintien (±0,5 kg autour de ${formatFrDecimal(targetWeight, 1)} kg) sur la période.';
+      if (targetWeight == null) {
+        stabilityValue = 'Poids cible non défini';
+        stabilityDesc =
+            'Définissez un poids cible dans Stratégie > Modifier le programme pour suivre votre zone de maintien (±0,5 kg).';
+      } else {
+        final inZoneDays = windowPoints.where((p) {
+          final w = _pickWeight(p);
+          return w != null && (w - targetWeight).abs() <= 0.5;
+        }).length;
+        final totalWeighed =
+            windowPoints.where((p) => _pickWeight(p) != null).length;
+        stabilityValue =
+            totalWeighed > 0 ? '$inZoneDays / $totalWeighed j' : '-- j';
+        stabilityDesc =
+            'Nombre de jours pesés dans la zone de maintien (±0,5 kg autour de ${formatFrDecimal(targetWeight, 1)} kg) sur la période.';
+      }
     } else {
       stabilityTitle = 'Projection d’atteinte';
-      if (currentWeight != null &&
-          weeklyRate != null &&
-          ((profile.goalType == 'lose' && weeklyRate < -0.02) ||
-              (profile.goalType == 'gain' && weeklyRate > 0.02))) {
-        final remainingKg = targetWeight - currentWeight;
-        final weeksLeft = (remainingKg / weeklyRate).abs();
-        final daysLeft = (weeksLeft * 7).round().clamp(1, 3650);
-        final eta = DateTime.now().add(Duration(days: daysLeft));
-        stabilityValue = DateFormat('d MMM yyyy', 'fr_FR').format(eta);
+      if (targetWeight == null) {
+        stabilityValue = 'Poids cible non défini';
         stabilityDesc =
-            'Date estimée pour atteindre ${formatFrDecimal(targetWeight, 1)} kg au rythme actuel.';
+            'Définissez un poids cible dans Stratégie > Modifier le programme pour estimer votre date d’atteinte.';
+      } else if (isGoalReached) {
+        stabilityValue = 'Objectif atteint 🎉';
+        stabilityDesc =
+            'Votre ${isTrend ? 'tendance de poids' : 'poids brut'} a déjà atteint l’objectif de ${formatFrDecimal(targetWeight, 1)} kg.';
+      } else if (currentWeight != null &&
+          weeklyRate != null &&
+          weeklyRate.abs() >= 0.02) {
+        final remainingKg = targetWeight - currentWeight;
+        final rawWeeks = remainingKg / weeklyRate;
+        if (rawWeeks > 0) {
+          final daysLeft = (rawWeeks * 7).round().clamp(1, 3650);
+          final eta = DateTime.now().add(Duration(days: daysLeft));
+          stabilityValue = DateFormat('d MMM yyyy', 'fr_FR').format(eta);
+          stabilityDesc =
+              'Date estimée pour atteindre ${formatFrDecimal(targetWeight, 1)} kg au rythme actuel.';
+        } else {
+          stabilityValue = 'En attente';
+          stabilityDesc =
+              'La tendance actuelle ne se dirige pas encore vers ${formatFrDecimal(targetWeight, 1)} kg.';
+        }
       } else {
         stabilityValue = 'En attente';
         stabilityDesc =
@@ -139,31 +164,46 @@ class _GoalProgressDetailViewState
       }
     }
 
-    // Percentage accomplished for lose/gain
+    // Percentage accomplished for lose/gain anchored on goalStartWeightKg.
     double? pctAccomplished;
-    if (profile.goalType != 'maintain' && currentWeight != null) {
-      final totalSpan = (targetWeight - startWeight).abs();
-      if (totalSpan > 0.1) {
-        final progressed = profile.goalType == 'lose'
-            ? (startWeight - currentWeight)
-            : (currentWeight - startWeight);
-        pctAccomplished = ((progressed / totalSpan) * 100.0).clamp(0.0, 100.0);
+    if (profile.goalType != 'maintain' &&
+        targetWeight != null &&
+        currentWeight != null) {
+      if (isGoalReached) {
+        pctAccomplished = 100.0;
+      } else if (startWeight != null) {
+        final totalSpan = (targetWeight - startWeight).abs();
+        if (totalSpan > 0.1) {
+          final progressed = profile.goalType == 'lose'
+              ? (startWeight - currentWeight)
+              : (currentWeight - startWeight);
+          pctAccomplished =
+              ((progressed / totalSpan) * 100.0).clamp(0.0, 100.0);
+        }
       }
     }
 
-    final gapLabel = diffToTarget == null
-        ? '-- kg'
-        : (profile.goalType == 'maintain'
-            ? formatFrSignedDecimal(diffToTarget, 1, 'kg')
-            : '${formatFrDecimal(diffToTarget.abs(), 1)} kg restants');
+    final gapLabel = targetWeight == null
+        ? 'Poids cible non défini'
+        : diffToTarget == null
+            ? '-- kg'
+            : (profile.goalType == 'maintain'
+                ? formatFrSignedDecimal(diffToTarget, 1, 'kg')
+                : (isGoalReached
+                    ? 'Objectif atteint 🎉'
+                    : '${formatFrDecimal(diffToTarget.abs(), 1)} kg restants'));
 
-    final gaugeCaption = profile.goalType == 'maintain'
-        ? (isTrend
-            ? 'Le maintien actif est basé sur votre tendance de poids.'
-            : 'Le maintien actif est basé sur votre poids brut.')
-        : (pctAccomplished != null
-            ? 'Progression de ${pctAccomplished.round()} % vers votre objectif de ${formatFrDecimal(targetWeight, 1)} kg.'
-            : 'Suivi basé sur votre ${isTrend ? 'tendance de poids' : 'poids brut'}.');
+    final gaugeCaption = targetWeight == null
+        ? 'Définissez un poids cible dans Modifier le programme pour suivre votre avancement.'
+        : profile.goalType == 'maintain'
+            ? (isTrend
+                ? 'Le maintien actif est basé sur votre tendance de poids (±0,5 kg).'
+                : 'Le maintien actif est basé sur votre poids brut (±0,5 kg).')
+            : (isGoalReached
+                ? 'Objectif de ${formatFrDecimal(targetWeight, 1)} kg atteint !'
+                : (pctAccomplished != null
+                    ? 'Progression de ${pctAccomplished.round()} % vers votre objectif de ${formatFrDecimal(targetWeight, 1)} kg.'
+                    : 'Suivi basé sur votre ${isTrend ? 'tendance de poids' : 'poids brut'}.'));
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -428,9 +468,11 @@ class _GoalProgressDetailViewState
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      pctAccomplished != null
-                          ? '${pctAccomplished.round()} % accompli'
-                          : 'Cible : ${formatFrDecimal(targetWeight, 1)} kg',
+                      targetWeight == null
+                          ? 'Poids cible non défini'
+                          : pctAccomplished != null
+                              ? '${pctAccomplished.round()} % accompli'
+                              : 'Cible : ${formatFrDecimal(targetWeight, 1)} kg',
                       style: AppTheme.numericStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -441,51 +483,53 @@ class _GoalProgressDetailViewState
                 ],
               ),
               const SizedBox(height: 10),
-              RepaintBoundary(
-                child: SizedBox(
-                  height: 165,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: _GoalProgressGaugePainter(
-                      currentWeight: currentWeight ?? targetWeight,
-                      targetWeight: targetWeight,
-                      startWeight: startWeight,
-                      goalType: profile.goalType,
-                      targetLabel: '${formatFrDecimal(targetWeight, 1)} kg',
+              if (targetWeight != null) ...[
+                RepaintBoundary(
+                  child: SizedBox(
+                    height: 165,
+                    width: double.infinity,
+                    child: CustomPaint(
+                      painter: _GoalProgressGaugePainter(
+                        currentWeight: currentWeight ?? targetWeight,
+                        targetWeight: targetWeight,
+                        startWeight: startWeight ?? targetWeight,
+                        goalType: profile.goalType,
+                        targetLabel: '${formatFrDecimal(targetWeight, 1)} kg',
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Sous l’objectif',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textMuted,
+                const SizedBox(height: 6),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Sous l’objectif',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textMuted,
+                      ),
                     ),
-                  ),
-                  Text(
-                    'Zone cible',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.weight,
+                    Text(
+                      'Zone cible',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.weight,
+                      ),
                     ),
-                  ),
-                  Text(
-                    'Au-dessus',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textMuted,
+                    Text(
+                      'Au-dessus',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textMuted,
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               Text(
                 gaugeCaption,
@@ -508,8 +552,9 @@ class _GoalProgressDetailViewState
           valueText: gapLabel,
           valueColor: AppColors.weight,
           title: 'Écart à l’objectif',
-          description:
-              'Différence entre votre ${isTrend ? 'tendance de poids actuelle' : 'poids brut actuel'} et votre objectif (${formatFrDecimal(targetWeight, 1)} kg).',
+          description: targetWeight == null
+              ? 'Aucun poids cible défini pour le moment.'
+              : 'Différence entre votre ${isTrend ? 'tendance de poids actuelle' : 'poids brut actuel'} et votre objectif (${formatFrDecimal(targetWeight, 1)} kg).',
         ),
         const SizedBox(height: 10),
         AnalysisMetricCard(

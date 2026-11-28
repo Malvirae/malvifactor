@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
+from app.core.timezone import local_today, to_local_date
 from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import FoodLog, TargetHistory, WeeklyCheckin, WeightLog
 from app.models.user import (
@@ -17,6 +18,7 @@ from app.schemas.profile import ProfileResponse, ProfileUpdate
 from app.services.tdee_engine import (
     calculate_macro_targets,
     compute_daily_tdee_series,
+    normalize_target_rate,
     refresh_profile_daily_tdee,
     upsert_target_history,
 )
@@ -46,7 +48,7 @@ WORKOUT_BONUS_PER_SESSION: dict[str, float] = {
 
 
 def _compute_age(birth_date: date) -> int:
-    today = date.today()
+    today = local_today()
     return (
         today.year
         - birth_date.year
@@ -129,17 +131,15 @@ async def update_profile(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> UserProfile:
-    """Update physiological profile/strategy and version target_history without altering past weeks."""
+    """Update profile/strategy without retroactively altering initial_tdee_kcal or past targets."""
     profile = await _get_or_create_profile(db, current_user)
     was_onboarded = bool(profile.onboarding_completed)
     old_kcal = profile.current_calorie_target
     old_protein = profile.current_protein_g
     old_fat = profile.current_fat_g
     old_carbs = profile.current_carbs_g
-    old_sex = profile.sex
-    old_birth_date = profile.birth_date
-    old_height_cm = profile.height_cm
-    old_activity_level = profile.activity_level
+    old_goal_type = profile.goal_type
+    old_target_weight = profile.target_weight_kg
 
     if payload.display_name is not None and payload.display_name.strip():
         current_user.display_name = payload.display_name.strip()
@@ -148,6 +148,7 @@ async def update_profile(
         exclude_unset=True,
         exclude={
             "recalculate_targets",
+            "reset_initial_tdee",
             "reference_weight_kg",
             "display_name",
             "weight_kg",
@@ -161,23 +162,38 @@ async def update_profile(
     for field, value in update_data.items():
         setattr(profile, field, value)
 
-    physiology_changed = (
-        payload.manual_initial_tdee_kcal is not None
-        or payload.neat_level is not None
-        or payload.workouts_per_week is not None
-        or profile.sex != old_sex
-        or profile.birth_date != old_birth_date
-        or profile.height_cm != old_height_cm
-        or profile.activity_level != old_activity_level
+    # Strictly enforce target_rate_kg_per_week sign/zero invariant against goal_type.
+    profile.target_rate_kg_per_week = normalize_target_rate(
+        profile.goal_type.value,
+        profile.target_rate_kg_per_week,
+    )
+
+    target_weight_changed = (
+        "target_weight_kg" in update_data
+        and profile.target_weight_kg != old_target_weight
+    )
+    goal_changed = (
+        (not was_onboarded)
+        or (profile.goal_type != old_goal_type)
+        or target_weight_changed
+    )
+
+    # Only reset initial_tdee_kcal at onboarding, if missing, or when explicitly requested.
+    should_reset_initial_tdee = (
+        not was_onboarded
+        or profile.initial_tdee_kcal <= 0
+        or payload.manual_initial_tdee_kcal is not None
+        or payload.reset_initial_tdee
     )
     should_recalculate = (
         payload.recalculate_targets
-        or payload.manual_initial_tdee_kcal is not None
+        or should_reset_initial_tdee
         or payload.neat_level is not None
         or payload.workouts_per_week is not None
     )
 
-    if should_recalculate:
+    latest_weight_value: float | None = None
+    if should_recalculate or goal_changed:
         weight_kg = payload.weight_kg or payload.reference_weight_kg
         if weight_kg is None:
             latest_weight_result = await db.execute(
@@ -189,8 +205,21 @@ async def update_profile(
             latest_weight = latest_weight_result.scalar_one_or_none()
             if latest_weight is not None:
                 weight_kg = latest_weight.trend_weight_kg or latest_weight.weight_kg
+        latest_weight_value = weight_kg
 
-        if weight_kg is None and payload.manual_initial_tdee_kcal is None:
+    if goal_changed:
+        today = local_today()
+        profile.goal_started_at = today
+        if latest_weight_value is not None and latest_weight_value > 0:
+            profile.goal_start_weight_kg = round(latest_weight_value, 2)
+
+    if should_recalculate:
+        weight_kg = latest_weight_value
+        if (
+            weight_kg is None
+            and should_reset_initial_tdee
+            and payload.manual_initial_tdee_kcal is None
+        ):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
@@ -199,7 +228,7 @@ async def update_profile(
                 ),
             )
 
-        if not was_onboarded or physiology_changed or profile.initial_tdee_kcal <= 0:
+        if should_reset_initial_tdee:
             tdee_kcal, calorie_target, protein_g, fat_g, carbs_g = (
                 _calculate_initial_targets(
                     profile,
@@ -213,19 +242,20 @@ async def update_profile(
             )
             profile.initial_tdee_kcal = tdee_kcal
             profile.current_tdee_kcal = tdee_kcal
-            # If user already has nutrition history, let the daily series reflect current TDEE.
             series = await compute_daily_tdee_series(db, profile)
             if series.latest_tdee_kcal > 0:
                 profile.current_tdee_kcal = series.latest_tdee_kcal
                 macros = calculate_macro_targets(
-                    profile, profile.current_tdee_kcal, weight_kg or 70.0
+                    profile,
+                    profile.current_tdee_kcal,
+                    weight_kg or series.end_trend_weight_kg,
                 )
                 calorie_target = macros.calorie_target
                 protein_g = macros.protein_g
                 fat_g = macros.fat_g
                 carbs_g = macros.carbs_g
         else:
-            # Strategy-only update: recalculate targets directly from the latest daily TDEE.
+            # Post-onboarding update: never overwrite initial_tdee_kcal; base targets on live adaptive TDEE.
             series = await compute_daily_tdee_series(db, profile)
             effective_tdee = (
                 series.latest_tdee_kcal
@@ -234,7 +264,9 @@ async def update_profile(
             )
             profile.current_tdee_kcal = effective_tdee
             macros = calculate_macro_targets(
-                profile, effective_tdee, weight_kg or series.end_trend_weight_kg
+                profile,
+                effective_tdee,
+                weight_kg or series.end_trend_weight_kg,
             )
             calorie_target = macros.calorie_target
             protein_g = macros.protein_g
@@ -253,7 +285,7 @@ async def update_profile(
         or profile.current_carbs_g != old_carbs
     )
     if macros_changed and profile.current_calorie_target > 0:
-        today = date.today()
+        today = local_today()
         await upsert_target_history(
             db,
             current_user.id,
@@ -265,7 +297,7 @@ async def update_profile(
             source="initial" if not was_onboarded else "manual",
             preserve_previous=(
                 (
-                    current_user.created_at.date(),
+                    to_local_date(current_user.created_at),
                     old_kcal,
                     old_protein,
                     old_fat,
@@ -313,6 +345,8 @@ async def reset_user_data(
     profile.current_protein_g = 0.0
     profile.current_fat_g = 0.0
     profile.current_carbs_g = 0.0
+    profile.goal_start_weight_kg = None
+    profile.goal_started_at = None
 
     await db.commit()
     return {"message": "User data reset successfully"}

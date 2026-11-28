@@ -1,0 +1,526 @@
+"""Pure mathematical core for MalviFactor weight trend, adaptive TDEE, and macro targets.
+
+Kept strictly independent of SQLAlchemy/FastAPI so every formula can be unit-tested
+directly with the Python standard library.
+"""
+
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Literal, Sequence
+
+from app.core.timezone import to_local_date
+
+EWMA_ALPHA = 0.10
+EWMA_MAX_ALPHA = 0.35
+EWMA_OUTLIER_THRESHOLD_KG = 1.2
+EWMA_OUTLIER_SLOPE = 0.25
+EWMA_OUTLIER_MAX_KG = 1.8
+
+KCAL_PER_KG = 7700.0
+MIN_VALID_INTAKE_RATIO = 0.50
+MAX_WEEKLY_TDEE_DELTA = 150.0
+DEFAULT_WINDOW_DAYS = 21
+MIN_NUTRITION_DAYS_FOR_ADAPTATION = 5
+CALIBRATED_NUTRITION_DAYS = 14
+DAILY_TDEE_ALPHA = 0.14
+MIN_DAILY_TDEE_DELTA = 12.0
+MAX_DAILY_TDEE_DELTA = 22.0
+
+MAINTAIN_TOLERANCE_KG = 0.5
+MAINTAIN_CORRECTION_SLOPE = 0.15
+MAINTAIN_MAX_CORRECTION_RATE = 0.15
+
+HORIZON_DAYS: tuple[int, ...] = (3, 7, 14, 30, 90)
+
+AlgorithmStatus = Literal["paused", "updating", "calibrated"]
+
+PROTEIN_FACTORS_BY_KEY: dict[str, float] = {
+    "moderate": 1.7,
+    "high": 2.0,
+    "extra_high": 2.3,
+}
+
+FAT_RATIOS_BY_KEY: dict[str, float] = {
+    "balanced": 0.30,
+    "low_fat": 0.20,
+    "low_carb": 0.45,
+}
+
+
+@dataclass(slots=True)
+class MacroTargets:
+    """Computed daily calorie and macronutrient targets."""
+
+    calorie_target: float
+    protein_g: float
+    fat_g: float
+    carbs_g: float
+
+
+@dataclass(slots=True)
+class DailyTdeeSeriesResult:
+    """Day-by-day adaptive TDEE time-series, trailing 21-day stats, and exact horizon deltas."""
+
+    daily_tdee: dict[date, float]
+    latest_tdee_kcal: float
+    valid_nutrition_days_21d: int
+    window_days: int
+    avg_intake_21d: float
+    start_trend_weight_kg: float
+    end_trend_weight_kg: float
+    weights_in_window_count: int
+    algorithm_status: AlgorithmStatus
+    tdee_deltas: dict[str, float | None]
+    weight_trend_deltas: dict[str, float | None]
+
+
+def normalize_target_rate(goal_type: str, target_rate_kg_per_week: float) -> float:
+    """Strictly enforce sign/zero invariants of target_rate_kg_per_week against goal_type."""
+    if goal_type == "maintain":
+        return 0.0
+    if goal_type == "lose":
+        return -abs(float(target_rate_kg_per_week))
+    if goal_type == "gain":
+        return abs(float(target_rate_kg_per_week))
+    return float(target_rate_kg_per_week)
+
+
+def compute_maintain_effective_rate(
+    current_trend_weight_kg: float,
+    target_weight_kg: float | None,
+) -> float:
+    """Compute gentle dynamic maintenance rate (kg/week) when drifting outside ±0.5 kg."""
+    if target_weight_kg is None or target_weight_kg <= 0:
+        return 0.0
+    delta = current_trend_weight_kg - target_weight_kg
+    if abs(delta) <= MAINTAIN_TOLERANCE_KG:
+        return 0.0
+    excess = abs(delta) - MAINTAIN_TOLERANCE_KG
+    mag = min(MAINTAIN_MAX_CORRECTION_RATE, excess * MAINTAIN_CORRECTION_SLOPE)
+    return -mag if delta > 0 else mag
+
+
+def safety_calorie_floor(sex: str) -> float:
+    """Return minimum safe daily calorie target."""
+    return 1200.0 if sex == "F" else 1500.0
+
+
+def clamp_checkin_target_kcal(
+    *,
+    raw_target_kcal: float,
+    previous_target_kcal: float,
+    sex: str,
+    max_delta: float = MAX_WEEKLY_TDEE_DELTA,
+) -> float:
+    """Bound a weekly check-in calorie adjustment to ±max_delta while honoring safety floor."""
+    floor = safety_calorie_floor(sex)
+    uncapped = max(floor, round(raw_target_kcal))
+    if previous_target_kcal > 0:
+        bounded = max(
+            previous_target_kcal - max_delta,
+            min(previous_target_kcal + max_delta, uncapped),
+        )
+        return float(round(max(floor, bounded)))
+    return float(round(uncapped))
+
+
+def resolve_algorithm_status(
+    valid_nutrition_days_21d: int,
+    weights_in_window_count: int,
+) -> AlgorithmStatus:
+    """Return explicit adaptive algorithm state: paused, updating, or calibrated."""
+    if (
+        valid_nutrition_days_21d < MIN_NUTRITION_DAYS_FOR_ADAPTATION
+        or weights_in_window_count < 2
+    ):
+        return "paused"
+    if valid_nutrition_days_21d >= CALIBRATED_NUTRITION_DAYS:
+        return "calibrated"
+    return "updating"
+
+
+def status_to_confidence(
+    status: AlgorithmStatus,
+) -> Literal["low", "medium", "high"]:
+    """Map explicit algorithm_status to legacy confidence enum."""
+    if status == "calibrated":
+        return "high"
+    if status == "updating":
+        return "medium"
+    return "low"
+
+
+def compute_ewma_daily_trends(
+    measurements: Sequence[tuple[datetime, float]],
+) -> dict[date, float]:
+    """Compute EWMA daily weight trends with:
+    1. Aggregation by local Europe/Paris calendar day (daily mean -> 1 EWMA step/day).
+    2. Capped alpha_eff <= 0.35 on weigh-in gaps.
+    3. Smooth Winsorization beyond ±1.2 kg (slope 0.25, capped at ±1.8 kg).
+    """
+    by_day: dict[date, list[float]] = {}
+    for measured_at, weight_kg in measurements:
+        day = to_local_date(measured_at)
+        by_day.setdefault(day, []).append(float(weight_kg))
+
+    if not by_day:
+        return {}
+
+    sorted_days = sorted(by_day.keys())
+    daily_means = [sum(by_day[d]) / float(len(by_day[d])) for d in sorted_days]
+
+    trends: dict[date, float] = {}
+    prev_trend = daily_means[0]
+    trends[sorted_days[0]] = round(prev_trend, 3)
+
+    for idx in range(1, len(sorted_days)):
+        delta_days = max((sorted_days[idx] - sorted_days[idx - 1]).days, 1)
+        alpha_eff = min(EWMA_MAX_ALPHA, 1.0 - (1.0 - EWMA_ALPHA) ** delta_days)
+
+        diff = daily_means[idx] - prev_trend
+        abs_diff = abs(diff)
+        if abs_diff > EWMA_OUTLIER_THRESHOLD_KG:
+            damped_mag = min(
+                EWMA_OUTLIER_MAX_KG,
+                EWMA_OUTLIER_THRESHOLD_KG
+                + EWMA_OUTLIER_SLOPE * (abs_diff - EWMA_OUTLIER_THRESHOLD_KG),
+            )
+            damped_diff = damped_mag if diff > 0 else -damped_mag
+        else:
+            damped_diff = diff
+
+        prev_trend = prev_trend + alpha_eff * damped_diff
+        trends[sorted_days[idx]] = round(prev_trend, 3)
+
+    return trends
+
+
+def interpolate_trend(
+    target_day: date,
+    weight_dates: list[date],
+    weight_trends: list[float],
+) -> float:
+    """Linearly interpolate EWMA trend weight on target_day from known weigh-in dates."""
+    if not weight_dates:
+        return 70.0
+    if target_day <= weight_dates[0]:
+        return weight_trends[0]
+    if target_day >= weight_dates[-1]:
+        return weight_trends[-1]
+
+    idx = bisect_left(weight_dates, target_day)
+    if weight_dates[idx] == target_day:
+        return weight_trends[idx]
+
+    d0, v0 = weight_dates[idx - 1], weight_trends[idx - 1]
+    d1, v1 = weight_dates[idx], weight_trends[idx]
+    span = max((d1 - d0).days, 1)
+    frac = (target_day - d0).days / float(span)
+    return v0 + (v1 - v0) * frac
+
+
+def compute_macro_targets_pure(
+    *,
+    sex: str,
+    goal_type: str,
+    target_rate_kg_per_week: float,
+    protein_preference: str,
+    diet_style: str,
+    calculated_tdee: float,
+    current_trend_weight_kg: float,
+    target_kcal_override: float | None = None,
+) -> MacroTargets:
+    """Compute calorie and macro targets guaranteeing 4*P + 9*L + 4*G ≈ target_kcal and G >= 0."""
+    floor = safety_calorie_floor(sex)
+    if target_kcal_override is not None:
+        target_kcal = float(round(max(floor, target_kcal_override)))
+    else:
+        effective_rate = normalize_target_rate(goal_type, target_rate_kg_per_week)
+        raw_target = round(calculated_tdee + (effective_rate * KCAL_PER_KG / 7.0))
+        target_kcal = float(max(floor, raw_target))
+
+    safe_weight = max(20.0, float(current_trend_weight_kg))
+    protein_factor = PROTEIN_FACTORS_BY_KEY.get(protein_preference, 2.0)
+
+    # Reserve a realistic fat floor so extreme weight + floor calories never overflow target_kcal.
+    if diet_style == "low_fat":
+        min_fat_kcal = min(target_kcal * 0.35, safe_weight * 0.6 * 9.0)
+    else:
+        min_fat_kcal = min(target_kcal * 0.20, safe_weight * 0.5 * 9.0)
+
+    desired_protein_g = round(safe_weight * protein_factor, 1)
+    max_protein_g = round(max(0.0, target_kcal - min_fat_kcal) / 4.0, 1)
+    protein_g = min(desired_protein_g, max_protein_g)
+
+    remaining_kcal = max(0.0, target_kcal - protein_g * 4.0)
+
+    if diet_style == "low_fat":
+        desired_fat_kcal = max(target_kcal * FAT_RATIOS_BY_KEY["low_fat"], min_fat_kcal)
+    elif diet_style == "low_carb":
+        desired_fat_kcal = target_kcal * FAT_RATIOS_BY_KEY["low_carb"]
+    else:
+        desired_fat_kcal = target_kcal * FAT_RATIOS_BY_KEY["balanced"]
+
+    fat_kcal = min(remaining_kcal, desired_fat_kcal)
+    fat_g = round(fat_kcal / 9.0, 1)
+
+    # Guard against rounding fat up by 0.05 g pushing 4P + 9L slightly above target_kcal.
+    if protein_g * 4.0 + fat_g * 9.0 > target_kcal + 0.5:
+        fat_g = round(max(0.0, (target_kcal - protein_g * 4.0)) / 9.0, 1)
+
+    carbs_kcal = max(0.0, target_kcal - protein_g * 4.0 - fat_g * 9.0)
+    carbs_g = round(carbs_kcal / 4.0, 1)
+
+    return MacroTargets(
+        calorie_target=round(target_kcal, 0),
+        protein_g=protein_g,
+        fat_g=fat_g,
+        carbs_g=carbs_g,
+    )
+
+
+def simulate_daily_tdee_series_pure(
+    *,
+    base_tdee: float,
+    all_intake_rows: Sequence[tuple[date, float]],
+    weight_by_date: dict[date, float],
+    ref_date: date,
+    start_date: date | None = None,
+    window_days: int = DEFAULT_WINDOW_DAYS,
+) -> DailyTdeeSeriesResult:
+    """Pure simulation of daily adaptive TDEE over completed past days (< ref_date).
+
+    - Uses dynamic valid-day threshold `0.50 * max(est_tdee, 1200.0)` evaluated at each day.
+    - Returns explicit `algorithm_status` (`paused` / `updating` / `calibrated`).
+    - Computes exact `tdee_deltas` (anchored on `last_completed_day`) and
+      `weight_trend_deltas` (anchored on `latest_w_date`) for horizons `[3, 7, 14, 30, 90]`.
+    """
+    last_completed_day = ref_date - timedelta(days=1)
+    rounded_base_tdee = round(max(base_tdee, 0.0), 0)
+
+    positive_intakes = sorted(
+        ((d, float(k)) for d, k in all_intake_rows if d <= last_completed_day and k > 0.0),
+        key=lambda item: item[0],
+    )
+    food_dates = [d for d, _ in positive_intakes]
+    food_kcals = [k for _, k in positive_intakes]
+
+    weight_dates = sorted(d for d in weight_by_date.keys() if d <= ref_date)
+    weight_trends = [float(weight_by_date[d]) for d in weight_dates]
+
+    # Exact weight trend deltas for [3, 7, 14, 30, 90] anchored on latest_w_date.
+    weight_trend_deltas: dict[str, float | None] = {str(h): None for h in HORIZON_DAYS}
+    if weight_dates:
+        earliest_w = weight_dates[0]
+        latest_w = weight_dates[-1]
+        latest_val = interpolate_trend(latest_w, weight_dates, weight_trends)
+        for h in HORIZON_DAYS:
+            past_w = latest_w - timedelta(days=h)
+            if earliest_w <= past_w:
+                past_val = interpolate_trend(past_w, weight_dates, weight_trends)
+                weight_trend_deltas[str(h)] = round(latest_val - past_val, 2)
+
+    latest_window_start = last_completed_day - timedelta(days=window_days - 1)
+    w_lo_latest = bisect_left(weight_dates, latest_window_start)
+    w_hi_latest = bisect_right(weight_dates, ref_date)
+    weights_in_window_count = max(0, w_hi_latest - w_lo_latest)
+
+    daily_tdee: dict[date, float] = {}
+    empty_tdee_deltas: dict[str, float | None] = {str(h): None for h in HORIZON_DAYS}
+
+    if rounded_base_tdee <= 0:
+        if start_date is not None:
+            cur = start_date
+            while cur <= ref_date:
+                daily_tdee[cur] = 0.0
+                cur += timedelta(days=1)
+        fallback_min = MIN_VALID_INTAKE_RATIO * 1200.0
+        lo = bisect_left(food_dates, latest_window_start)
+        hi = bisect_right(food_dates, last_completed_day)
+        valid_kcals = [k for k in food_kcals[lo:hi] if k >= fallback_min]
+        n_valid = len(valid_kcals)
+        avg_21 = round(sum(valid_kcals) / n_valid, 1) if n_valid > 0 else 0.0
+        s_tr = interpolate_trend(latest_window_start, weight_dates, weight_trends) if weight_dates else 70.0
+        e_tr = interpolate_trend(min(ref_date, weight_dates[-1]), weight_dates, weight_trends) if weight_dates else 70.0
+        return DailyTdeeSeriesResult(
+            daily_tdee=daily_tdee,
+            latest_tdee_kcal=0.0,
+            valid_nutrition_days_21d=n_valid,
+            window_days=window_days,
+            avg_intake_21d=avg_21,
+            start_trend_weight_kg=round(s_tr, 2),
+            end_trend_weight_kg=round(e_tr, 2),
+            weights_in_window_count=weights_in_window_count,
+            algorithm_status=resolve_algorithm_status(n_valid, weights_in_window_count),
+            tdee_deltas=empty_tdee_deltas,
+            weight_trend_deltas=weight_trend_deltas,
+        )
+
+    # Determine actual user history start (never artificially inflated by chart start_date).
+    history_candidates: list[date] = []
+    if food_dates:
+        history_candidates.append(food_dates[0])
+    if weight_dates:
+        history_candidates.append(weight_dates[0])
+    earliest_history_day = min(history_candidates) if history_candidates else None
+
+    sim_start_candidates: list[date] = [last_completed_day]
+    if food_dates:
+        sim_start_candidates.append(food_dates[0])
+    if weight_dates:
+        sim_start_candidates.append(min(weight_dates[0], last_completed_day))
+    if start_date is not None:
+        sim_start_candidates.append(min(start_date, last_completed_day))
+    sim_start = min(sim_start_candidates)
+
+    est_tdee = float(rounded_base_tdee)
+    cur_day = sim_start
+    ramp_denom = float(
+        max(1, CALIBRATED_NUTRITION_DAYS - MIN_NUTRITION_DAYS_FOR_ADAPTATION)
+    )
+
+    while cur_day <= last_completed_day:
+        w_start = cur_day - timedelta(days=window_days - 1)
+        f_lo = bisect_left(food_dates, w_start)
+        f_hi = bisect_right(food_dates, cur_day)
+
+        # Dynamic 50% threshold evaluated against the running est_tdee.
+        min_valid_kcal = MIN_VALID_INTAKE_RATIO * max(est_tdee, 1200.0)
+        valid_dates_win: list[date] = []
+        valid_sum = 0.0
+        for idx in range(f_lo, f_hi):
+            k = food_kcals[idx]
+            if k >= min_valid_kcal:
+                valid_dates_win.append(food_dates[idx])
+                valid_sum += k
+        n_days = len(valid_dates_win)
+
+        if n_days >= MIN_NUTRITION_DAYS_FOR_ADAPTATION and len(weight_dates) >= 2:
+            weight_cutoff = min(cur_day + timedelta(days=1), ref_date)
+            w_hi = bisect_right(weight_dates, weight_cutoff)
+            w_ext_lo = bisect_left(weight_dates, w_start - timedelta(days=7))
+            w_in_win_lo = bisect_left(weight_dates, w_start)
+
+            has_weight_coverage = (
+                w_hi >= 2
+                and (w_hi - w_ext_lo) >= 2
+                and (w_hi - w_in_win_lo) >= 1
+            )
+            if has_weight_coverage:
+                first_food_day = valid_dates_win[0]
+                earliest_w = weight_dates[0]
+                latest_w = weight_dates[w_hi - 1]
+
+                t0_candidate = first_food_day - timedelta(days=1)
+                t0 = max(
+                    w_start,
+                    t0_candidate if earliest_w <= t0_candidate else earliest_w,
+                )
+                t1 = min(weight_cutoff, latest_w)
+                if (t1 - t0).days < 3:
+                    t0 = max(w_start, earliest_w)
+
+                days_span = (t1 - t0).days
+                if days_span >= 3:
+                    avg_in = valid_sum / float(n_days)
+                    s_trend = interpolate_trend(t0, weight_dates, weight_trends)
+                    e_trend = interpolate_trend(t1, weight_dates, weight_trends)
+                    raw_tdee = avg_in - (
+                        ((e_trend - s_trend) * KCAL_PER_KG) / float(days_span)
+                    )
+                    raw_tdee = max(
+                        max(1000.0, est_tdee - 1200.0),
+                        min(est_tdee + 1200.0, raw_tdee),
+                    )
+                    progress = min(
+                        1.0,
+                        (n_days - MIN_NUTRITION_DAYS_FOR_ADAPTATION) / ramp_denom,
+                    )
+                    ramp = 0.25 + 0.75 * progress
+                    alpha = DAILY_TDEE_ALPHA * ramp
+                    max_step = MIN_DAILY_TDEE_DELTA + (
+                        MAX_DAILY_TDEE_DELTA - MIN_DAILY_TDEE_DELTA
+                    ) * progress
+                    step = max(-max_step, min(max_step, (raw_tdee - est_tdee) * alpha))
+                    est_tdee = max(1000.0, est_tdee + step)
+
+        daily_tdee[cur_day] = round(est_tdee, 0)
+        cur_day += timedelta(days=1)
+
+    latest_tdee = round(est_tdee, 0)
+    daily_tdee[ref_date] = latest_tdee
+
+    if start_date is not None and start_date < sim_start:
+        fill_day = start_date
+        while fill_day < sim_start:
+            daily_tdee[fill_day] = round(rounded_base_tdee, 0)
+            fill_day += timedelta(days=1)
+
+    # Evaluate trailing 21-day summary against final est_tdee (50% threshold).
+    final_min_valid = MIN_VALID_INTAKE_RATIO * max(est_tdee, 1200.0)
+    lo_latest = bisect_left(food_dates, latest_window_start)
+    hi_latest = bisect_right(food_dates, last_completed_day)
+    latest_valid_dates: list[date] = []
+    latest_valid_kcals: list[float] = []
+    for idx in range(lo_latest, hi_latest):
+        k = food_kcals[idx]
+        if k >= final_min_valid:
+            latest_valid_dates.append(food_dates[idx])
+            latest_valid_kcals.append(k)
+
+    valid_nutrition_days_21d = len(latest_valid_kcals)
+    avg_intake_21d = (
+        round(sum(latest_valid_kcals) / valid_nutrition_days_21d, 1)
+        if valid_nutrition_days_21d > 0
+        else 0.0
+    )
+
+    if weight_dates:
+        if valid_nutrition_days_21d > 0:
+            first_fd = latest_valid_dates[0]
+            start_ref = max(
+                latest_window_start,
+                first_fd - timedelta(days=1)
+                if weight_dates[0] <= first_fd - timedelta(days=1)
+                else weight_dates[0],
+            )
+        else:
+            start_ref = max(latest_window_start, weight_dates[0])
+        end_ref = min(ref_date, weight_dates[-1])
+        start_trend_21d = interpolate_trend(start_ref, weight_dates, weight_trends)
+        end_trend_21d = interpolate_trend(end_ref, weight_dates, weight_trends)
+    else:
+        start_trend_21d = 70.0
+        end_trend_21d = 70.0
+
+    # Exact TDEE deltas anchored on last_completed_day (not today which duplicates yesterday).
+    tdee_deltas: dict[str, float | None] = {str(h): None for h in HORIZON_DAYS}
+    if earliest_history_day is not None and last_completed_day in daily_tdee:
+        anchor_val = daily_tdee[last_completed_day]
+        for h in HORIZON_DAYS:
+            past_day = last_completed_day - timedelta(days=h)
+            if (
+                earliest_history_day <= past_day
+                and past_day in daily_tdee
+                and daily_tdee[past_day] > 0
+            ):
+                tdee_deltas[str(h)] = round(anchor_val - daily_tdee[past_day], 1)
+
+    status = resolve_algorithm_status(
+        valid_nutrition_days_21d, weights_in_window_count
+    )
+
+    return DailyTdeeSeriesResult(
+        daily_tdee=daily_tdee,
+        latest_tdee_kcal=latest_tdee,
+        valid_nutrition_days_21d=valid_nutrition_days_21d,
+        window_days=window_days,
+        avg_intake_21d=avg_intake_21d,
+        start_trend_weight_kg=round(start_trend_21d, 2),
+        end_trend_weight_kg=round(end_trend_21d, 2),
+        weights_in_window_count=weights_in_window_count,
+        algorithm_status=status,
+        tdee_deltas=tdee_deltas,
+        weight_trend_deltas=weight_trend_deltas,
+    )

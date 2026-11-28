@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/journal/providers/journal_providers.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
@@ -42,6 +43,8 @@ class ProfileNotifier extends StateNotifier<AsyncValue<UserProfileModel>> {
     required String proteinPreference,
     required String dietStyle,
     required int checkinDay,
+    double? targetWeightKg,
+    bool sendTargetWeight = false,
     double? referenceWeightKg,
   }) async {
     try {
@@ -55,6 +58,8 @@ class ProfileNotifier extends StateNotifier<AsyncValue<UserProfileModel>> {
         proteinPreference: proteinPreference,
         dietStyle: dietStyle,
         checkinDay: checkinDay,
+        targetWeightKg: targetWeightKg,
+        sendTargetWeight: sendTargetWeight,
         recalculateTargets: true,
         referenceWeightKg: referenceWeightKg,
       );
@@ -62,6 +67,7 @@ class ProfileNotifier extends StateNotifier<AsyncValue<UserProfileModel>> {
       _ref.invalidate(dashboardProvider);
       _ref.invalidate(strategyProvider);
       _ref.invalidate(journalDayByDateProvider);
+      _ref.invalidate(fullMetricContextProvider);
       return null;
     } on DioException catch (e) {
       final detail = e.response?.data is Map<String, dynamic>

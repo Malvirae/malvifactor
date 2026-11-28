@@ -202,6 +202,8 @@ class CheckinPreviewModel {
     required this.daysLoggedCount,
     this.validNutritionDays21d,
     this.windowDays = 21,
+    this.weightsInWindowCount = 0,
+    this.algorithmStatus = 'paused',
     required this.startTrendWeightKg,
     required this.endTrendWeightKg,
     required this.previousTdeeKcal,
@@ -222,6 +224,8 @@ class CheckinPreviewModel {
   final int daysLoggedCount;
   final int? validNutritionDays21d;
   final int windowDays;
+  final int weightsInWindowCount;
+  final String algorithmStatus;
   final double startTrendWeightKg;
   final double endTrendWeightKg;
   final double previousTdeeKcal;
@@ -234,7 +238,20 @@ class CheckinPreviewModel {
   final String confidence;
   final bool isDue;
 
+  static String _statusFromConfidence(String confidence) {
+    switch (confidence) {
+      case 'high':
+        return 'calibrated';
+      case 'medium':
+        return 'updating';
+      default:
+        return 'paused';
+    }
+  }
+
   factory CheckinPreviewModel.fromJson(Map<String, dynamic> json) {
+    final confidence = json['confidence'] as String;
+    final rawStatus = json['algorithm_status'] as String?;
     return CheckinPreviewModel(
       checkinDate: DateTime.parse(json['checkin_date'] as String),
       periodStart: DateTime.parse(json['period_start'] as String),
@@ -244,6 +261,9 @@ class CheckinPreviewModel {
       validNutritionDays21d:
           (json['valid_nutrition_days_21d'] as num?)?.toInt(),
       windowDays: (json['window_days'] as num?)?.toInt() ?? 21,
+      weightsInWindowCount:
+          (json['weights_in_window_count'] as num?)?.toInt() ?? 0,
+      algorithmStatus: rawStatus ?? _statusFromConfidence(confidence),
       startTrendWeightKg: (json['start_trend_weight_kg'] as num).toDouble(),
       endTrendWeightKg: (json['end_trend_weight_kg'] as num).toDouble(),
       previousTdeeKcal: (json['previous_tdee_kcal'] as num).toDouble(),
@@ -253,7 +273,7 @@ class CheckinPreviewModel {
       newProteinG: (json['new_protein_g'] as num).toDouble(),
       newFatG: (json['new_fat_g'] as num).toDouble(),
       newCarbsG: (json['new_carbs_g'] as num).toDouble(),
-      confidence: json['confidence'] as String,
+      confidence: confidence,
       isDue: json['is_due'] as bool,
     );
   }
@@ -263,7 +283,7 @@ class AnalyticsPointModel {
   const AnalyticsPointModel({
     required this.date,
     required this.intakeKcal,
-    required this.targetKcal,
+    this.targetKcal,
     this.weightKg,
     this.trendWeightKg,
     required this.estimatedTdeeKcal,
@@ -271,7 +291,7 @@ class AnalyticsPointModel {
 
   final DateTime date;
   final double intakeKcal;
-  final double targetKcal;
+  final double? targetKcal;
   final double? weightKg;
   final double? trendWeightKg;
   final double estimatedTdeeKcal;
@@ -280,10 +300,69 @@ class AnalyticsPointModel {
     return AnalyticsPointModel(
       date: DateTime.parse(json['date'] as String),
       intakeKcal: (json['intake_kcal'] as num).toDouble(),
-      targetKcal: (json['target_kcal'] as num?)?.toDouble() ?? 0.0,
+      targetKcal: (json['target_kcal'] as num?)?.toDouble(),
       weightKg: (json['weight_kg'] as num?)?.toDouble(),
       trendWeightKg: (json['trend_weight_kg'] as num?)?.toDouble(),
       estimatedTdeeKcal: (json['estimated_tdee_kcal'] as num).toDouble(),
+    );
+  }
+}
+
+class AnalyticsBundleModel {
+  const AnalyticsBundleModel({
+    required this.points,
+    this.tdeeDeltas = const {},
+    this.weightTrendDeltas = const {},
+    this.algorithmStatus,
+    this.validNutritionDays21d,
+    this.windowDays,
+    this.weightsInWindowCount,
+  });
+
+  final List<AnalyticsPointModel> points;
+  final Map<int, double?> tdeeDeltas;
+  final Map<int, double?> weightTrendDeltas;
+  final String? algorithmStatus;
+  final int? validNutritionDays21d;
+  final int? windowDays;
+  final int? weightsInWindowCount;
+
+  static Map<int, double?> _parseDeltaMap(dynamic raw) {
+    if (raw is! Map) return const {};
+    final out = <int, double?>{};
+    raw.forEach((k, v) {
+      final key = int.tryParse(k.toString());
+      if (key != null) {
+        out[key] = (v as num?)?.toDouble();
+      }
+    });
+    return out;
+  }
+
+  /// Supports both v1.5.0 object payload and legacy list-only payload gracefully.
+  factory AnalyticsBundleModel.fromDynamic(dynamic raw) {
+    if (raw is List<dynamic>) {
+      return AnalyticsBundleModel(
+        points: raw
+            .map(
+              (e) => AnalyticsPointModel.fromJson(e as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+    }
+    final map = raw as Map<String, dynamic>;
+    final rawPoints = (map['points'] as List<dynamic>? ?? const []);
+    return AnalyticsBundleModel(
+      points: rawPoints
+          .map((e) => AnalyticsPointModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      tdeeDeltas: _parseDeltaMap(map['tdee_deltas']),
+      weightTrendDeltas: _parseDeltaMap(map['weight_trend_deltas']),
+      algorithmStatus: map['algorithm_status'] as String?,
+      validNutritionDays21d:
+          (map['valid_nutrition_days_21d'] as num?)?.toInt(),
+      windowDays: (map['window_days'] as num?)?.toInt(),
+      weightsInWindowCount: (map['weights_in_window_count'] as num?)?.toInt(),
     );
   }
 }
@@ -538,22 +617,30 @@ class DashboardRepository {
     return CheckinPreviewModel.fromJson(res.data!);
   }
 
-  Future<List<AnalyticsPointModel>> fetchAnalytics(int days) async {
-    final res = await _dio.get<List<dynamic>>(
+  Future<AnalyticsBundleModel> fetchAnalyticsBundle(int days) async {
+    final res = await _dio.get<dynamic>(
       '/api/v1/checkins/analytics',
       queryParameters: {'days': days},
     );
-    return (res.data ?? const [])
-        .map((e) => AnalyticsPointModel.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return AnalyticsBundleModel.fromDynamic(res.data ?? const <dynamic>[]);
+  }
+
+  Future<List<AnalyticsPointModel>> fetchAnalytics(int days) async {
+    final bundle = await fetchAnalyticsBundle(days);
+    return bundle.points;
+  }
+
+  Future<AnalyticsBundleModel> fetchFullAnalyticsBundle() async {
+    try {
+      return await fetchAnalyticsBundle(0);
+    } on DioException {
+      return fetchAnalyticsBundle(365);
+    }
   }
 
   Future<List<AnalyticsPointModel>> fetchFullAnalytics() async {
-    try {
-      return await fetchAnalytics(0);
-    } on DioException {
-      return fetchAnalytics(365);
-    }
+    final bundle = await fetchFullAnalyticsBundle();
+    return bundle.points;
   }
 
   Future<WeeklyNutritionModel> fetchWeeklyNutrition({

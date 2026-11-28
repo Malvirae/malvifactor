@@ -23,6 +23,8 @@ class UserProfileModel {
     required this.currentFatG,
     required this.currentCarbsG,
     this.targetWeightKg,
+    this.goalStartWeightKg,
+    this.goalStartedAt,
     this.onboardingCompleted = false,
     required this.updatedAt,
   });
@@ -44,6 +46,8 @@ class UserProfileModel {
   final double currentFatG;
   final double currentCarbsG;
   final double? targetWeightKg;
+  final double? goalStartWeightKg;
+  final DateTime? goalStartedAt;
   final bool onboardingCompleted;
   final DateTime updatedAt;
 
@@ -67,6 +71,10 @@ class UserProfileModel {
       currentFatG: (json['current_fat_g'] as num).toDouble(),
       currentCarbsG: (json['current_carbs_g'] as num).toDouble(),
       targetWeightKg: (json['target_weight_kg'] as num?)?.toDouble(),
+      goalStartWeightKg: (json['goal_start_weight_kg'] as num?)?.toDouble(),
+      goalStartedAt: json['goal_started_at'] != null
+          ? DateTime.parse(json['goal_started_at'] as String)
+          : null,
       onboardingCompleted: json['onboarding_completed'] as bool? ?? false,
       updatedAt: DateTime.parse(json['updated_at'] as String),
     );
@@ -93,6 +101,8 @@ class ProfileRepository {
     required String proteinPreference,
     required String dietStyle,
     required int checkinDay,
+    double? targetWeightKg,
+    bool sendTargetWeight = false,
     bool recalculateTargets = true,
     double? referenceWeightKg,
   }) async {
@@ -106,6 +116,7 @@ class ProfileRepository {
       'protein_preference': proteinPreference,
       'diet_style': dietStyle,
       'checkin_day': checkinDay,
+      if (sendTargetWeight) 'target_weight_kg': targetWeightKg,
       'recalculate_targets': recalculateTargets,
       if (referenceWeightKg != null) 'reference_weight_kg': referenceWeightKg,
     };

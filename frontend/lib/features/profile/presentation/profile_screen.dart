@@ -27,6 +27,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final _formKey = GlobalKey<FormState>();
   final _heightController = TextEditingController();
   final _rateController = TextEditingController();
+  final _targetWeightController = TextEditingController();
 
   String _sex = 'M';
   DateTime _birthDate = DateTime(1995, 1, 1);
@@ -43,6 +44,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void dispose() {
     _heightController.dispose();
     _rateController.dispose();
+    _targetWeightController.dispose();
     super.dispose();
   }
 
@@ -54,7 +56,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     _heightController.text = profile.heightCm.toStringAsFixed(0);
     _activityLevel = profile.activityLevel;
     _goalType = profile.goalType;
-    _rateController.text = profile.targetRateKgPerWeek.toStringAsFixed(2);
+    _rateController.text =
+        (profile.goalType == 'maintain' ? 0.0 : profile.targetRateKgPerWeek)
+            .toStringAsFixed(2);
+    _targetWeightController.text = profile.targetWeightKg != null
+        ? profile.targetWeightKg!.toStringAsFixed(1)
+        : '';
     _proteinPreference = profile.proteinPreference;
     _dietStyle = profile.dietStyle;
     _checkinDay = profile.checkinDay;
@@ -77,7 +84,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     final height = double.parse(_heightController.text.replaceAll(',', '.'));
-    final rate = double.parse(_rateController.text.replaceAll(',', '.'));
+    final rawRate = _goalType == 'maintain'
+        ? 0.0
+        : (double.tryParse(_rateController.text.replaceAll(',', '.')) ?? 0.0);
+    final normalizedRate = switch (_goalType) {
+      'maintain' => 0.0,
+      'lose' => -rawRate.abs(),
+      'gain' => rawRate.abs(),
+      _ => rawRate,
+    };
+    final targetWeightRaw =
+        _targetWeightController.text.trim().replaceAll(',', '.');
+    final targetWeightKg =
+        targetWeightRaw.isEmpty ? null : double.tryParse(targetWeightRaw);
 
     setState(() => _isSaving = true);
     final error = await ref.read(profileProvider.notifier).saveAndRecalculate(
@@ -86,10 +105,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           heightCm: height,
           activityLevel: _activityLevel,
           goalType: _goalType,
-          targetRateKgPerWeek: rate,
+          targetRateKgPerWeek: normalizedRate,
           proteinPreference: _proteinPreference,
           dietStyle: _dietStyle,
           checkinDay: _checkinDay,
+          targetWeightKg: targetWeightKg,
+          sendTargetWeight: widget.mode == ProfileEditMode.program,
         );
     if (!mounted) return;
     setState(() => _isSaving = false);
@@ -303,25 +324,93 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                   value: 'gain', child: Text('Prise de muscle')),
                             ],
                             onChanged: (v) {
-                              if (v != null) setState(() => _goalType = v);
+                              if (v == null) return;
+                              setState(() {
+                                _goalType = v;
+                                if (v == 'maintain') {
+                                  _rateController.text = '0.00';
+                                } else {
+                                  final cur = double.tryParse(
+                                        _rateController.text
+                                            .replaceAll(',', '.'),
+                                      ) ??
+                                      0.0;
+                                  if (v == 'lose' && cur >= 0) {
+                                    _rateController.text =
+                                        (cur == 0 ? -0.40 : -cur.abs())
+                                            .toStringAsFixed(2);
+                                  } else if (v == 'gain' && cur <= 0) {
+                                    _rateController.text =
+                                        (cur == 0 ? 0.25 : cur.abs())
+                                            .toStringAsFixed(2);
+                                  }
+                                }
+                              });
                             },
                           ),
                           const SizedBox(height: 14),
+                          if (_goalType == 'maintain')
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceElevated,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              child: const Text(
+                                'Rythme fixé à 0,00 kg / sem. en mode Maintien (micro-correction automatique au-delà de ±0,5 kg).',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            )
+                          else
+                            TextFormField(
+                              controller: _rateController,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                signed: true,
+                                decimal: true,
+                              ),
+                              decoration: InputDecoration(
+                                labelText: 'Rythme hebdomadaire (kg / semaine)',
+                                hintText: _goalType == 'lose'
+                                    ? 'Ex: -0.50'
+                                    : 'Ex: 0.25',
+                              ),
+                              validator: (v) {
+                                final parsed = double.tryParse(
+                                    (v ?? '').replaceAll(',', '.'));
+                                if (parsed == null ||
+                                    parsed < -2 ||
+                                    parsed > 2) {
+                                  return 'Entre -2.0 et +2.0 kg/sem';
+                                }
+                                return null;
+                              },
+                            ),
+                          const SizedBox(height: 14),
                           TextFormField(
-                            controller: _rateController,
+                            controller: _targetWeightController,
                             keyboardType: const TextInputType.numberWithOptions(
-                              signed: true,
                               decimal: true,
                             ),
                             decoration: const InputDecoration(
-                              labelText: 'Rythme hebdomadaire (kg / semaine)',
-                              hintText: 'Ex: -0.5, 0.0, 0.25',
+                              labelText: 'Poids cible (kg, optionnel)',
+                              hintText: 'Ex: 72.0',
                             ),
                             validator: (v) {
-                              final parsed = double.tryParse(
-                                  (v ?? '').replaceAll(',', '.'));
-                              if (parsed == null || parsed < -2 || parsed > 2) {
-                                return 'Entre -2.0 et +2.0 kg/sem';
+                              final raw = (v ?? '').trim().replaceAll(',', '.');
+                              if (raw.isEmpty) return null;
+                              final parsed = double.tryParse(raw);
+                              if (parsed == null ||
+                                  parsed <= 20 ||
+                                  parsed >= 350) {
+                                return 'Poids cible entre 20 et 350 kg';
                               }
                               return null;
                             },

@@ -44,15 +44,11 @@ final strategyProvider = FutureProvider<StrategyData>((ref) async {
   );
 });
 
-/// True strictly on the user's configured check-in day (never on J-1) when not done yet.
+/// True whenever the backend reports the check-in window is open (eve J-1 + day J with >= 5d gap).
 final strategyCheckinBadgeProvider = Provider<bool>((ref) {
   final strategyAsync = ref.watch(strategyProvider);
   return strategyAsync.maybeWhen(
-    data: (data) {
-      final todayWeekday = DateTime.now().weekday - 1; // 0=Mon..6=Sun
-      if (todayWeekday != data.profile.checkinDay) return false;
-      return data.preview.isDue;
-    },
+    data: (data) => data.preview.isDue,
     orElse: () => false,
   );
 });

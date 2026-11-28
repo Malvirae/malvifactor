@@ -15,6 +15,8 @@ class CheckinPreviewResponse(BaseModel):
     days_logged_count: int
     valid_nutrition_days_21d: int = 0
     window_days: int = 21
+    weights_in_window_count: int = 0
+    algorithm_status: Literal["paused", "updating", "calibrated"] = "paused"
     start_trend_weight_kg: float
     end_trend_weight_kg: float
     previous_tdee_kcal: float
@@ -55,7 +57,19 @@ class AnalyticsPoint(BaseModel):
 
     date: date
     intake_kcal: float
-    target_kcal: float
+    target_kcal: float | None
     weight_kg: float | None
     trend_weight_kg: float | None
     estimated_tdee_kcal: float
+
+
+class AnalyticsResponse(BaseModel):
+    """Daily analytics series plus exact backend horizon deltas and algorithm status."""
+
+    points: list[AnalyticsPoint]
+    tdee_deltas: dict[str, float | None]
+    weight_trend_deltas: dict[str, float | None]
+    algorithm_status: Literal["paused", "updating", "calibrated"]
+    valid_nutrition_days_21d: int
+    window_days: int
+    weights_in_window_count: int

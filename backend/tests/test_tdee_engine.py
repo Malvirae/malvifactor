@@ -1,0 +1,231 @@
+import sys
+import unittest
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from app.core.timezone import to_local_date
+from app.services.tdee_math import (
+    clamp_checkin_target_kcal,
+    compute_ewma_daily_trends,
+    compute_macro_targets_pure,
+    compute_maintain_effective_rate,
+    normalize_target_rate,
+    resolve_algorithm_status,
+    simulate_daily_tdee_series_pure,
+)
+
+
+class TestTimezoneParis(unittest.TestCase):
+    def test_utc_to_paris_calendar_date_summer_and_winter(self) -> None:
+        # 22:30 UTC on July 15 = 00:30 CEST on July 16 in Paris.
+        summer_utc = datetime(2026, 7, 15, 22, 30, tzinfo=UTC)
+        self.assertEqual(to_local_date(summer_utc), date(2026, 7, 16))
+
+        # 21:59 UTC on July 15 = 23:59 CEST on July 15 in Paris.
+        summer_before_midnight = datetime(2026, 7, 15, 21, 59, tzinfo=UTC)
+        self.assertEqual(to_local_date(summer_before_midnight), date(2026, 7, 15))
+
+        # 23:30 UTC on Jan 15 = 00:30 CET on Jan 16 in Paris.
+        winter_utc = datetime(2026, 1, 15, 23, 30, tzinfo=UTC)
+        self.assertEqual(to_local_date(winter_utc), date(2026, 1, 16))
+
+        # 22:30 UTC on Jan 15 = 23:30 CET on Jan 15 in Paris.
+        winter_before_midnight = datetime(2026, 1, 15, 22, 30, tzinfo=UTC)
+        self.assertEqual(to_local_date(winter_before_midnight), date(2026, 1, 15))
+
+
+class TestEwmaWeightTrends(unittest.TestCase):
+    def test_multiple_weigh_ins_same_paris_day_count_as_single_step(self) -> None:
+        # Day 1: 80.0 kg. Day 2 has 3 weigh-ins (including 22:30 UTC = 00:30 CEST Paris!):
+        # mean = (81.0 + 80.6 + 80.8) / 3 = 80.8 -> diff = +0.8 <= 1.2 -> 80.0 + 0.1 * 0.8 = 80.08
+        entries = [
+            (datetime(2026, 7, 1, 7, 0, tzinfo=UTC), 80.0),
+            (datetime(2026, 7, 1, 22, 30, tzinfo=UTC), 81.0),  # July 2 00:30 Paris
+            (datetime(2026, 7, 2, 6, 30, tzinfo=UTC), 80.6),   # July 2 08:30 Paris
+            (datetime(2026, 7, 2, 18, 0, tzinfo=UTC), 80.8),   # July 2 20:00 Paris
+        ]
+        trends = compute_ewma_daily_trends(entries)
+        self.assertEqual(set(trends.keys()), {date(2026, 7, 1), date(2026, 7, 2)})
+        self.assertAlmostEqual(trends[date(2026, 7, 1)], 80.0, places=3)
+        self.assertAlmostEqual(trends[date(2026, 7, 2)], 80.08, places=3)
+
+    def test_gap_alpha_is_capped_at_0_35(self) -> None:
+        # 10-day gap: 1 - 0.9^10 = 0.6513, must cap strictly at 0.35.
+        entries = [
+            (datetime(2026, 5, 1, 7, 0, tzinfo=UTC), 80.0),
+            (datetime(2026, 5, 11, 7, 0, tzinfo=UTC), 81.0),
+        ]
+        trends = compute_ewma_daily_trends(entries)
+        self.assertAlmostEqual(trends[date(2026, 5, 11)], 80.35, places=3)
+
+    def test_outlier_spike_winsorization_and_hard_cap(self) -> None:
+        # +2.0 kg spike -> damped_diff = 1.2 + 0.25 * (2.0 - 1.2) = 1.4 -> +0.14 kg
+        entries_soft = [
+            (datetime(2026, 5, 1, 7, 0, tzinfo=UTC), 80.0),
+            (datetime(2026, 5, 2, 7, 0, tzinfo=UTC), 82.0),
+        ]
+        trends_soft = compute_ewma_daily_trends(entries_soft)
+        self.assertAlmostEqual(trends_soft[date(2026, 5, 2)], 80.14, places=3)
+
+        # +6.0 kg huge spike -> capped at 1.8 -> +0.18 kg
+        entries_hard = [
+            (datetime(2026, 5, 1, 7, 0, tzinfo=UTC), 80.0),
+            (datetime(2026, 5, 2, 7, 0, tzinfo=UTC), 86.0),
+        ]
+        trends_hard = compute_ewma_daily_trends(entries_hard)
+        self.assertAlmostEqual(trends_hard[date(2026, 5, 2)], 80.18, places=3)
+
+        # Symmetric negative -5.0 kg spike -> capped at -1.8 -> -0.18 kg
+        entries_neg = [
+            (datetime(2026, 5, 1, 7, 0, tzinfo=UTC), 80.0),
+            (datetime(2026, 5, 2, 7, 0, tzinfo=UTC), 75.0),
+        ]
+        trends_neg = compute_ewma_daily_trends(entries_neg)
+        self.assertAlmostEqual(trends_neg[date(2026, 5, 2)], 79.82, places=3)
+
+
+class TestDynamicMaintainAndCheckinCap(unittest.TestCase):
+    def test_goal_type_rate_normalization(self) -> None:
+        self.assertEqual(normalize_target_rate("maintain", -0.5), 0.0)
+        self.assertEqual(normalize_target_rate("maintain", 0.3), 0.0)
+        self.assertEqual(normalize_target_rate("lose", 0.4), -0.4)
+        self.assertEqual(normalize_target_rate("lose", -0.4), -0.4)
+        self.assertEqual(normalize_target_rate("gain", -0.25), 0.25)
+
+    def test_dynamic_maintain_tolerance_zone_and_drift_correction(self) -> None:
+        # Inside ±0.5 kg tolerance -> 0.0 kg/wk
+        self.assertEqual(compute_maintain_effective_rate(75.0, 75.0), 0.0)
+        self.assertEqual(compute_maintain_effective_rate(75.5, 75.0), 0.0)
+        self.assertEqual(compute_maintain_effective_rate(74.5, 75.0), 0.0)
+
+        # +1.0 kg above target (excess = 0.5 kg) -> -0.075 kg/wk
+        self.assertAlmostEqual(
+            compute_maintain_effective_rate(76.0, 75.0), -0.075, places=4
+        )
+        # +3.0 kg above target -> capped at -0.15 kg/wk
+        self.assertAlmostEqual(
+            compute_maintain_effective_rate(78.0, 75.0), -0.15, places=4
+        )
+        # -2.0 kg below target -> capped at +0.15 kg/wk
+        self.assertAlmostEqual(
+            compute_maintain_effective_rate(73.0, 75.0), 0.15, places=4
+        )
+
+    def test_checkin_cap_150_kcal_and_safety_floor(self) -> None:
+        # Large drop (-350 kcal) capped to -150 kcal
+        self.assertEqual(
+            clamp_checkin_target_kcal(
+                raw_target_kcal=1850, previous_target_kcal=2200, sex="M"
+            ),
+            2050.0,
+        )
+        # Large jump (+300 kcal) capped to +150 kcal
+        self.assertEqual(
+            clamp_checkin_target_kcal(
+                raw_target_kcal=2500, previous_target_kcal=2200, sex="M"
+            ),
+            2350.0,
+        )
+        # Safety floor always enforced (M: 1500, F: 1200)
+        self.assertEqual(
+            clamp_checkin_target_kcal(
+                raw_target_kcal=1300, previous_target_kcal=1550, sex="M"
+            ),
+            1500.0,
+        )
+        self.assertEqual(
+            clamp_checkin_target_kcal(
+                raw_target_kcal=1050, previous_target_kcal=1300, sex="F"
+            ),
+            1200.0,
+        )
+
+    def test_macro_budget_coherence_even_on_extreme_profiles(self) -> None:
+        cases = [
+            ("M", "lose", -0.5, "high", "balanced", 2400, 78.0),
+            ("F", "lose", -0.5, "extra_high", "low_fat", 1550, 52.0),
+            ("M", "lose", -1.0, "extra_high", "low_fat", 2100, 160.0),
+            ("M", "lose", -1.0, "extra_high", "low_carb", 2000, 155.0),
+            ("M", "maintain", -0.5, "moderate", "balanced", 2500, 82.0),
+        ]
+        for sex, goal, rate, prot, diet, tdee, weight in cases:
+            m = compute_macro_targets_pure(
+                sex=sex,
+                goal_type=goal,
+                target_rate_kg_per_week=rate,
+                protein_preference=prot,
+                diet_style=diet,
+                calculated_tdee=tdee,
+                current_trend_weight_kg=weight,
+            )
+            self.assertGreaterEqual(m.carbs_g, 0.0)
+            total_kcal = m.protein_g * 4.0 + m.fat_g * 9.0 + m.carbs_g * 4.0
+            self.assertLessEqual(abs(total_kcal - m.calorie_target), 10.0)
+            if goal == "maintain":
+                self.assertEqual(m.calorie_target, float(tdee))
+
+
+class TestAdaptiveTdeeSeriesAndDeltas(unittest.TestCase):
+    def test_algorithm_status_strict_conditions(self) -> None:
+        # Even with 20 valid nutrition days, < 2 weigh-ins MUST be paused.
+        self.assertEqual(resolve_algorithm_status(20, 1), "paused")
+        self.assertEqual(resolve_algorithm_status(4, 10), "paused")
+        self.assertEqual(resolve_algorithm_status(5, 2), "updating")
+        self.assertEqual(resolve_algorithm_status(13, 5), "updating")
+        self.assertEqual(resolve_algorithm_status(14, 2), "calibrated")
+
+    def test_50pct_threshold_and_exact_horizon_deltas(self) -> None:
+        ref_date = date(2026, 6, 30)
+        start = ref_date - timedelta(days=20)
+        # 18 days of 2500 kcal + 2 incomplete days of 1100 kcal (44% of 2500 -> MUST be excluded!)
+        intakes = []
+        weights = {}
+        for i in range(20):
+            d = start + timedelta(days=i)
+            kcal = 1100.0 if i in (3, 10) else 2500.0
+            intakes.append((d, kcal))
+            # Stable weight 80.0 -> true TDEE ≈ 2500 (starts at 2200 -> ramps upward)
+            weights[d] = 80.0
+        weights[ref_date] = 80.0
+
+        res = simulate_daily_tdee_series_pure(
+            base_tdee=2200.0,
+            all_intake_rows=intakes,
+            weight_by_date=weights,
+            ref_date=ref_date,
+        )
+        # The 2 days at 1100 kcal (< 50% of ~2200..2400) must be excluded -> 18 valid days
+        self.assertEqual(res.valid_nutrition_days_21d, 18)
+        self.assertEqual(res.algorithm_status, "calibrated")
+        self.assertGreater(res.latest_tdee_kcal, 2200.0)
+
+        # Horizons 3, 7, 14 exist; 30 and 90 MUST be None (only 20 days of history)
+        self.assertIsNotNone(res.tdee_deltas["3"])
+        self.assertIsNotNone(res.tdee_deltas["7"])
+        self.assertIsNotNone(res.tdee_deltas["14"])
+        self.assertIsNone(res.tdee_deltas["30"])
+        self.assertIsNone(res.tdee_deltas["90"])
+
+        # Anchor must be last_completed_day (ref_date - 1), NOT ref_date
+        last_completed = ref_date - timedelta(days=1)
+        expected_3d = round(
+            res.daily_tdee[last_completed]
+            - res.daily_tdee[last_completed - timedelta(days=3)],
+            1,
+        )
+        self.assertEqual(res.tdee_deltas["3"], expected_3d)
+        self.assertGreater(res.tdee_deltas["3"], 0.0)
+
+        # Weight deltas: 3, 7, 14 valid (all 0.0), 30 & 90 None
+        self.assertEqual(res.weight_trend_deltas["3"], 0.0)
+        self.assertEqual(res.weight_trend_deltas["14"], 0.0)
+        self.assertIsNone(res.weight_trend_deltas["30"])
+        self.assertIsNone(res.weight_trend_deltas["90"])
+
+
+if __name__ == "__main__":
+    unittest.main()

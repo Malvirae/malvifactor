@@ -139,6 +139,12 @@ class UserProfile(Base):
     target_weight_kg: Mapped[float | None] = mapped_column(
         Float, nullable=True, default=None
     )
+    goal_start_weight_kg: Mapped[float | None] = mapped_column(
+        Float, nullable=True, default=None
+    )
+    goal_started_at: Mapped[date | None] = mapped_column(
+        Date, nullable=True, default=None
+    )
     onboarding_completed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )

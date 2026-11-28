@@ -46,6 +46,8 @@ class ProfileResponse(BaseModel):
     current_fat_g: float
     current_carbs_g: float
     target_weight_kg: float | None = None
+    goal_start_weight_kg: float | None = None
+    goal_started_at: date | None = None
     onboarding_completed: bool = False
     updated_at: datetime
 
@@ -67,6 +69,7 @@ class ProfileUpdate(BaseModel):
     onboarding_completed: bool | None = None
 
     recalculate_targets: bool = False
+    reset_initial_tdee: bool = False
     reference_weight_kg: float | None = Field(default=None, gt=20.0, lt=350.0)
 
     weight_kg: float | None = Field(default=None, gt=20.0, lt=350.0)

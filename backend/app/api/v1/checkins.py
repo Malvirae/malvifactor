@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc, func, select
@@ -7,10 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.api.v1.profile import _get_or_create_profile
 from app.core.database import get_db
+from app.core.timezone import (
+    local_day_end,
+    local_day_start,
+    local_today,
+    to_local_date,
+)
 from app.models.tracking import FoodLog, TargetHistory, WeeklyCheckin, WeightLog
 from app.models.user import User
 from app.schemas.checkins import (
     AnalyticsPoint,
+    AnalyticsResponse,
     CheckinPreviewResponse,
     WeeklyCheckinResponse,
 )
@@ -50,6 +57,8 @@ async def preview_checkin(
         days_logged_count=comp.days_logged_count,
         valid_nutrition_days_21d=comp.valid_nutrition_days_21d,
         window_days=comp.window_days,
+        weights_in_window_count=comp.weights_in_window_count,
+        algorithm_status=comp.algorithm_status,
         start_trend_weight_kg=comp.start_trend_weight_kg,
         end_trend_weight_kg=comp.end_trend_weight_kg,
         previous_tdee_kcal=comp.previous_tdee_kcal,
@@ -121,7 +130,7 @@ async def accept_checkin(
         target_carbs_g=comp.new_carbs_g,
         source="checkin",
         preserve_previous=(
-            current_user.created_at.date(),
+            to_local_date(current_user.created_at),
             old_kcal,
             old_protein,
             old_fat,
@@ -152,15 +161,15 @@ async def list_checkins(
     return list(res.scalars().all())
 
 
-@router.get("/analytics", response_model=list[AnalyticsPoint])
+@router.get("/analytics", response_model=AnalyticsResponse)
 async def get_analytics(
     days: int = Query(default=30, ge=0, le=3650),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> list[AnalyticsPoint]:
-    """Return daily intake, weight, trend weight, versioned target, and daily adaptive TDEE."""
+) -> AnalyticsResponse:
+    """Return daily series, exact horizon deltas (3/7/14/30/90d), and explicit algorithm status."""
     profile = await _get_or_create_profile(db, current_user)
-    end_date = date.today()
+    end_date = local_today()
     if days == 0:
         min_weight_res = await db.execute(
             select(func.min(WeightLog.measured_at)).where(
@@ -180,7 +189,7 @@ async def get_analytics(
         candidates: list[date] = []
         min_w = min_weight_res.scalar_one_or_none()
         if min_w is not None:
-            candidates.append(min_w.date())
+            candidates.append(to_local_date(min_w))
         min_f = min_food_res.scalar_one_or_none()
         if min_f is not None:
             candidates.append(min_f)
@@ -213,8 +222,8 @@ async def get_analytics(
         for row in intake_res.all()
     }
 
-    start_dt = datetime.combine(start_date, time.min).astimezone()
-    end_dt = datetime.combine(end_date, time.max).astimezone()
+    start_dt = local_day_start(start_date)
+    end_dt = local_day_end(end_date)
     weights_res = await db.execute(
         select(WeightLog)
         .where(
@@ -226,7 +235,7 @@ async def get_analytics(
     )
     weight_by_day: dict[date, WeightLog] = {}
     for w in weights_res.scalars().all():
-        weight_by_day[w.measured_at.date()] = w
+        weight_by_day[to_local_date(w.measured_at)] = w
 
     tdee_series = await compute_daily_tdee_series(
         db,
@@ -244,13 +253,16 @@ async def get_analytics(
     # Batch-resolve versioned targets from target_history (zero N+1 queries, zero retroactive overwrite).
     history_rows = await get_target_history_rows(db, current_user.id, end_date)
     target_idx = 0
-    fallback_target_kcal = round(
-        history_rows[0].target_kcal
+    fallback_target_kcal: float | None = (
+        round(history_rows[0].target_kcal, 0)
         if history_rows
-        else profile.current_calorie_target,
-        0,
+        else (
+            round(profile.current_calorie_target, 0)
+            if profile.current_calorie_target > 0
+            else None
+        )
     )
-    current_target_kcal = fallback_target_kcal
+    current_target_kcal: float | None = fallback_target_kcal
 
     points: list[AnalyticsPoint] = []
     for offset in range(days):
@@ -277,4 +289,12 @@ async def get_analytics(
             )
         )
 
-    return points
+    return AnalyticsResponse(
+        points=points,
+        tdee_deltas=tdee_series.tdee_deltas,
+        weight_trend_deltas=tdee_series.weight_trend_deltas,
+        algorithm_status=tdee_series.algorithm_status,
+        valid_nutrition_days_21d=tdee_series.valid_nutrition_days_21d,
+        window_days=tdee_series.window_days,
+        weights_in_window_count=tdee_series.weights_in_window_count,
+    )

@@ -51,10 +51,6 @@ class _ExpenditureDetailViewState extends ConsumerState<ExpenditureDetailView> {
         .toList();
     double fluxSigma = 55.0;
     if (allValidTdee.length >= 2) {
-      final diffs = <double>[];
-      for (var i = 1; i < allValidTdee.length; i++) {
-        diffs.add((allValidTdee[i] - allValidTdee[i - 1]).abs());
-      }
       final mean = allValidTdee.reduce((a, b) => a + b) / allValidTdee.length;
       final variance = allValidTdee
               .map((v) => (v - mean) * (v - mean))
@@ -140,17 +136,23 @@ class _ExpenditureDetailViewState extends ConsumerState<ExpenditureDetailView> {
     final showHollowDots = windowCount <= 30;
     final xStep = math.max(1, (windowCount / 4).floor());
 
+    final hasBackendDeltas = widget.ctx.tdeeDeltas.isNotEmpty;
     final horizonRows = [3, 7, 14, 30, 90].map((h) {
-      final hStart = math.max(0, points.length - h);
+      final hStart = math.max(0, points.length - h - 1);
       final slice = [
         for (var i = hStart; i < points.length; i++)
           if (points[i].estimatedTdeeKcal > 0) points[i].estimatedTdeeKcal,
       ];
-      final hasEnough = points.length >= h && slice.length >= 2;
-      final delta = hasEnough ? slice.last - slice.first : null;
+      double? delta;
+      if (hasBackendDeltas) {
+        delta = widget.ctx.tdeeDeltas[h];
+      } else {
+        final hasEnough = points.length > h && slice.length >= 2;
+        delta = hasEnough ? slice.last - slice.first : null;
+      }
       return HorizonRowData(
         label: '$h jours',
-        sparkValues: slice,
+        sparkValues: delta != null ? slice : const <double>[],
         delta: delta,
         deltaText: delta != null ? formatFrSignedInt(delta, 'kcal') : '--',
         stableThreshold: 15.0,
@@ -160,12 +162,44 @@ class _ExpenditureDetailViewState extends ConsumerState<ExpenditureDetailView> {
     final currentTdee = allValidTdee.isNotEmpty
         ? allValidTdee.last
         : widget.ctx.profile.currentTdeeKcal;
-    final validDays = widget.ctx.preview.validNutritionDays21d ??
+    final validDays = widget.ctx.validNutritionDays21d ??
+        widget.ctx.preview.validNutritionDays21d ??
         widget.ctx.preview.daysLoggedCount;
-    final windowDays = widget.ctx.preview.windowDays;
-    final isCalibrated =
-        widget.ctx.preview.confidence == 'high' || validDays >= 14;
-    final statusLabel = isCalibrated ? 'Calibré' : 'En actualisation';
+    final windowDays = widget.ctx.windowDays ?? widget.ctx.preview.windowDays;
+    final weightsInWindow = widget.ctx.weightsInWindowCount ??
+        widget.ctx.preview.weightsInWindowCount;
+    final algorithmStatus =
+        widget.ctx.algorithmStatus ?? widget.ctx.preview.algorithmStatus;
+
+    final String statusLabel;
+    final Color statusColor;
+    final String statusDescription;
+    if (algorithmStatus == 'calibrated') {
+      statusLabel = 'Calibré';
+      statusColor = AppColors.carbs;
+      statusDescription =
+          'Calibré · $validDays / $windowDays jours de nutrition valides et $weightsInWindow pesées sur la fenêtre glissante (hors journée en cours).';
+    } else if (algorithmStatus == 'updating') {
+      statusLabel = 'En actualisation';
+      statusColor = AppColors.calories;
+      statusDescription =
+          'En actualisation · $validDays / $windowDays jours de nutrition valides et $weightsInWindow pesées analysés. Calibration complète atteinte dès 14 jours valides.';
+    } else {
+      statusLabel = 'En pause';
+      statusColor = AppColors.fat;
+      final missingReasons = <String>[];
+      if (validDays < 5) {
+        missingReasons.add('au moins 5 jours de nutrition complets ($validDays/5)');
+      }
+      if (weightsInWindow < 2) {
+        missingReasons.add('au moins 2 pesées sur 21 jours ($weightsInWindow/2)');
+      }
+      final reasonText = missingReasons.isEmpty
+          ? 'Données insuffisantes sur la fenêtre de $windowDays jours.'
+          : 'Requis pour reprendre l’adaptation : ${missingReasons.join(' et ')}.';
+      statusDescription =
+          'En pause · $validDays / $windowDays j nutrition, $weightsInWindow pesée(s). $reasonText';
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -447,10 +481,9 @@ class _ExpenditureDetailViewState extends ConsumerState<ExpenditureDetailView> {
         const SizedBox(height: 10),
         AnalysisMetricCard(
           valueText: '$statusLabel · $validDays / $windowDays j',
-          valueColor: isCalibrated ? AppColors.carbs : AppColors.fat,
+          valueColor: statusColor,
           title: 'Statut de l’algorithme',
-          description:
-              '$statusLabel · $validDays / $windowDays jours de nutrition analysés sur la fenêtre glissante (repas, recettes et ajouts rapides inclus, hors journée en cours).',
+          description: statusDescription,
         ),
       ],
     );

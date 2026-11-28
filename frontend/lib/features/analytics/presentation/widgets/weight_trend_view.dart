@@ -162,17 +162,23 @@ class _WeightTrendDetailViewState extends ConsumerState<WeightTrendDetailView> {
         ? currentTrend + weeklyRate * (30.0 / 7.0)
         : null;
 
+    final hasBackendWeightDeltas = widget.ctx.weightTrendDeltas.isNotEmpty;
     final horizonRows = [3, 7, 14, 30, 90].map((h) {
-      final hStart = math.max(0, points.length - h);
+      final hStart = math.max(0, points.length - h - 1);
       final slice = [
         for (var i = hStart; i < points.length; i++)
           if (series.interpolatedTrend[i] != null) series.interpolatedTrend[i]!,
       ];
-      final hasEnough = points.length >= h && slice.length >= 2;
-      final delta = hasEnough ? slice.last - slice.first : null;
+      double? delta;
+      if (hasBackendWeightDeltas) {
+        delta = widget.ctx.weightTrendDeltas[h];
+      } else {
+        final hasEnough = points.length > h && slice.length >= 2;
+        delta = hasEnough ? slice.last - slice.first : null;
+      }
       return HorizonRowData(
         label: '$h jours',
-        sparkValues: slice,
+        sparkValues: delta != null ? slice : const <double>[],
         delta: delta,
         deltaText:
             delta != null ? formatFrSignedDecimal(delta, 1, 'kg') : '--',

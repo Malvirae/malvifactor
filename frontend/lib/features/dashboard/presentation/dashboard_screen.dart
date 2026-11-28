@@ -154,26 +154,85 @@ class _DashboardBody extends StatelessWidget {
       }
     }
 
-    final logged7 = last7Analytics.where((p) => p.intakeKcal > 0).toList();
-    final adherencePct = logged7.isEmpty
-        ? 0.0
-        : (logged7
-                    .map((p) {
-                      final denom = p.targetKcal > 0
-                          ? p.targetKcal
-                          : data.profile.currentCalorieTarget;
-                      if (denom <= 0) return 0.0;
-                      return (1.0 - ((p.intakeKcal - denom).abs() / denom))
-                          .clamp(0.0, 1.0);
-                    })
-                    .reduce((a, b) => a + b) /
-                logged7.length) *
-            100.0;
-
     final latestWeight = data.latestWeight;
     final latestTrend = latestWeight != null
         ? (latestWeight.trendWeightKg ?? latestWeight.weightKg)
         : null;
+
+    // Goal Progress insight card aligned directly with GoalProgressDetailView.
+    final goalType = data.profile.goalType;
+    final targetWeight = data.profile.targetWeightKg;
+    final double goalProgressRatio;
+    final String goalProgressSubtitle;
+    final String goalProgressValue;
+
+    if (targetWeight == null) {
+      goalProgressRatio = 0.0;
+      goalProgressSubtitle =
+          goalType == 'maintain' ? 'Zone ±0,5 kg' : 'Objectif de poids';
+      goalProgressValue = 'Non défini';
+    } else if (goalType == 'maintain') {
+      final nowLocal = DateTime.now();
+      final cutoff14 = DateTime(nowLocal.year, nowLocal.month, nowLocal.day - 13);
+      final weights14ByDay = <String, double>{};
+      for (final w in data.weights) {
+        final local = w.measuredAt.toLocal();
+        final dayOnly = DateTime(local.year, local.month, local.day);
+        if (!dayOnly.isBefore(cutoff14)) {
+          weights14ByDay[_dateKey(dayOnly)] = w.trendWeightKg ?? w.weightKg;
+        }
+      }
+      goalProgressSubtitle = 'Zone ±0,5 kg (14j)';
+      if (weights14ByDay.isNotEmpty) {
+        final inZone = weights14ByDay.values
+            .where((v) => (v - targetWeight).abs() <= 0.5)
+            .length;
+        final pct = (inZone / weights14ByDay.length) * 100.0;
+        goalProgressRatio = (pct / 100.0).clamp(0.0, 1.0);
+        goalProgressValue = '${pct.round()} %';
+      } else if (latestTrend != null) {
+        final diff = latestTrend - targetWeight;
+        final sign = diff > 0 ? '+' : '';
+        goalProgressRatio = (diff.abs() <= 0.5) ? 1.0 : 0.4;
+        goalProgressValue =
+            '$sign${diff.toStringAsFixed(1).replaceAll('.', ',')} kg';
+      } else {
+        goalProgressRatio = 0.0;
+        goalProgressValue = '--';
+      }
+    } else {
+      goalProgressSubtitle =
+          'Vers ${targetWeight.toStringAsFixed(1).replaceAll('.', ',')} kg';
+      if (latestTrend != null) {
+        final isReached = (goalType == 'lose' && latestTrend <= targetWeight) ||
+            (goalType == 'gain' && latestTrend >= targetWeight);
+        if (isReached) {
+          goalProgressRatio = 1.0;
+          goalProgressValue = '100 %';
+        } else {
+          final startW = data.profile.goalStartWeightKg ??
+              (data.weights.isNotEmpty
+                  ? (data.weights.first.trendWeightKg ??
+                      data.weights.first.weightKg)
+                  : latestTrend);
+          final totalSpan = (targetWeight - startW).abs();
+          if (totalSpan > 0.1) {
+            final progressed = goalType == 'lose'
+                ? (startW - latestTrend)
+                : (latestTrend - startW);
+            final pct = ((progressed / totalSpan) * 100.0).clamp(0.0, 100.0);
+            goalProgressRatio = pct / 100.0;
+            goalProgressValue = '${pct.round()} %';
+          } else {
+            goalProgressRatio = 0.0;
+            goalProgressValue = '0 %';
+          }
+        }
+      } else {
+        goalProgressRatio = 0.0;
+        goalProgressValue = '-- %';
+      }
+    }
 
     final fatEntries = data.weights
         .where((w) => w.bodyFatPct != null)
@@ -281,8 +340,10 @@ class _DashboardBody extends StatelessWidget {
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: _AdherenceInsightCard(
-                          adherencePct: adherencePct,
+                        child: _GoalProgressInsightCard(
+                          subtitle: goalProgressSubtitle,
+                          progressRatio: goalProgressRatio,
+                          valueText: goalProgressValue,
                           onTap: () =>
                               onOpenMetric(MetricCategory.goalProgress),
                         ),
@@ -638,18 +699,22 @@ class _InsightSparkCard extends StatelessWidget {
   }
 }
 
-class _AdherenceInsightCard extends StatelessWidget {
-  const _AdherenceInsightCard({
-    required this.adherencePct,
+class _GoalProgressInsightCard extends StatelessWidget {
+  const _GoalProgressInsightCard({
+    required this.subtitle,
+    required this.progressRatio,
+    required this.valueText,
     required this.onTap,
   });
 
-  final double adherencePct;
+  final String subtitle;
+  final double progressRatio;
+  final String valueText;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final ratio = (adherencePct / 100.0).clamp(0.0, 1.0);
+    final ratio = progressRatio.clamp(0.0, 1.0);
     return PressableScale(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
@@ -665,9 +730,14 @@ class _AdherenceInsightCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
             ),
-            const Text(
-              '7 derniers jours',
-              style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppColors.textSecondary,
+              ),
             ),
             const SizedBox(height: 12),
             SizedBox(
@@ -688,7 +758,7 @@ class _AdherenceInsightCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  '${adherencePct.round()} %',
+                  valueText,
                   style: AppTheme.numericStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,

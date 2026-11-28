@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.api.v1.profile import _get_or_create_profile
 from app.core.database import get_db
+from app.core.timezone import local_day_end, local_day_start, local_today
 from app.models.tracking import WeightLog, WeightSource
 from app.models.user import User
 from app.schemas.weights import (
@@ -32,13 +33,13 @@ async def list_weights(
     db: AsyncSession = Depends(get_db),
 ) -> list[WeightLog]:
     """Return chronological weight history with EWMA trend (up to today)."""
-    today = date.today()
+    today = local_today()
     effective_end = min(end_date, today) if end_date is not None else today
     stmt = select(WeightLog).where(WeightLog.user_id == current_user.id)
     if start_date is not None:
-        start_dt = datetime.combine(start_date, time.min).astimezone()
+        start_dt = local_day_start(start_date)
         stmt = stmt.where(WeightLog.measured_at >= start_dt)
-    end_dt = datetime.combine(effective_end, time.max).astimezone()
+    end_dt = local_day_end(effective_end)
     stmt = stmt.where(WeightLog.measured_at <= end_dt)
 
     stmt = stmt.order_by(WeightLog.measured_at.asc())

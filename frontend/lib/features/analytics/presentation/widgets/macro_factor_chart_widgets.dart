@@ -44,11 +44,15 @@ List<AnalyticsPointModel> sliceOrPadAnalyticsWindow(
   final missing = windowDays - points.length;
   final firstDate = points.first.date;
   final prefix = List<AnalyticsPointModel>.generate(missing, (i) {
-    final d = firstDate.subtract(Duration(days: missing - i));
+    final d = DateTime(
+      firstDate.year,
+      firstDate.month,
+      firstDate.day - (missing - i),
+    );
     return AnalyticsPointModel(
       date: d,
       intakeKcal: 0,
-      targetKcal: 0,
+      targetKcal: null,
       weightKg: null,
       trendWeightKg: null,
       estimatedTdeeKcal: 0,

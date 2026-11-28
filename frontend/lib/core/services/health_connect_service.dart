@@ -197,35 +197,61 @@ class HealthConnectNotifier extends StateNotifier<HealthConnectState> {
         types: types,
       );
 
-      final Map<String, Map<String, dynamic>> grouped = {};
+      // Collect weight and body-fat records separately, then match each body-fat
+      // reading to the closest weight reading within ±2 minutes (120 seconds).
+      final weightByTs = <int, (DateTime dt, double weightKg)>{};
+      final fatPoints = <(DateTime dt, double fatPct)>[];
+
       for (final point in points) {
         final val = point.value;
         if (val is! NumericHealthValue) continue;
 
         final dt = point.dateFrom.toUtc();
-        final key =
-            '${dt.year}-${dt.month}-${dt.day}T${dt.hour}:${dt.minute}';
-        final entry = grouped.putIfAbsent(
-          key,
-          () => <String, dynamic>{
-            'measured_at': dt.toIso8601String(),
-          },
-        );
-
         if (point.type == HealthDataType.WEIGHT) {
-          entry['weight_kg'] = val.numericValue.toDouble();
+          weightByTs[dt.millisecondsSinceEpoch] = (
+            dt,
+            val.numericValue.toDouble(),
+          );
         } else if (point.type == HealthDataType.BODY_FAT_PERCENTAGE) {
           var fatPct = val.numericValue.toDouble();
           if (fatPct > 0 && fatPct <= 1.0) {
             fatPct = fatPct * 100.0;
           }
-          entry['body_fat_pct'] = fatPct;
+          fatPoints.add((dt, fatPct));
         }
       }
 
-      final items = grouped.values
-          .where((item) => item['weight_kg'] != null)
-          .toList();
+      final sortedWeights = weightByTs.values.toList()
+        ..sort((a, b) => a.$1.compareTo(b.$1));
+
+      final matchedFat = <int, (int deltaSec, double fatPct)>{};
+      for (final fat in fatPoints) {
+        int? bestIdx;
+        int bestDeltaSec = 121;
+        for (var i = 0; i < sortedWeights.length; i++) {
+          final deltaSec =
+              sortedWeights[i].$1.difference(fat.$1).inSeconds.abs();
+          if (deltaSec <= 120 && deltaSec < bestDeltaSec) {
+            bestDeltaSec = deltaSec;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx != null) {
+          final existing = matchedFat[bestIdx];
+          if (existing == null || bestDeltaSec < existing.$1) {
+            matchedFat[bestIdx] = (bestDeltaSec, fat.$2);
+          }
+        }
+      }
+
+      final items = <Map<String, dynamic>>[
+        for (var i = 0; i < sortedWeights.length; i++)
+          <String, dynamic>{
+            'measured_at': sortedWeights[i].$1.toIso8601String(),
+            'weight_kg': sortedWeights[i].$2,
+            if (matchedFat.containsKey(i)) 'body_fat_pct': matchedFat[i]!.$2,
+          },
+      ];
 
       if (items.isEmpty) {
         final syncedAt = DateTime.now();

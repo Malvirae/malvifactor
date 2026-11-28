@@ -9,6 +9,7 @@ from sqlalchemy.orm import joinedload
 from app.api.deps import get_current_user
 from app.api.v1.profile import _get_or_create_profile
 from app.core.database import get_db
+from app.core.timezone import local_today
 from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import FoodLog
 from app.models.user import User
@@ -245,7 +246,7 @@ async def create_food_log(
     db.add(log)
     await db.commit()
     await db.refresh(log)
-    if log.logged_date < date.today():
+    if log.logged_date < local_today():
         profile = await _get_or_create_profile(db, current_user)
         await refresh_profile_daily_tdee(db, profile, commit=True)
     return _serialize_log_item(log, food, recipe)
@@ -344,7 +345,7 @@ async def batch_create_food_logs(
     for log in created_logs:
         await db.refresh(log)
 
-    if payload.logged_date < date.today():
+    if payload.logged_date < local_today():
         profile = await _get_or_create_profile(db, current_user)
         await refresh_profile_daily_tdee(db, profile, commit=True)
 
@@ -461,7 +462,7 @@ async def update_food_log(
 
     await db.commit()
     await db.refresh(log)
-    today = date.today()
+    today = local_today()
     if original_date < today or log.logged_date < today:
         profile = await _get_or_create_profile(db, current_user)
         await refresh_profile_daily_tdee(db, profile, commit=True)
@@ -479,7 +480,7 @@ async def delete_food_log(
     original_date = log.logged_date
     await db.delete(log)
     await db.commit()
-    if original_date < date.today():
+    if original_date < local_today():
         profile = await _get_or_create_profile(db, current_user)
         await refresh_profile_daily_tdee(db, profile, commit=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -534,7 +535,7 @@ async def copy_food_logs(
     for item in copied_logs:
         await db.refresh(item)
 
-    if payload.target_date < date.today():
+    if payload.target_date < local_today():
         profile = await _get_or_create_profile(db, current_user)
         await refresh_profile_daily_tdee(db, profile, commit=True)
 
@@ -564,9 +565,9 @@ async def move_food_logs(
         )
 
     moved_logs: list[FoodLog] = []
-    affects_past = payload.target_date < date.today()
+    affects_past = payload.target_date < local_today()
     for src in source_logs:
-        if src.logged_date < date.today():
+        if src.logged_date < local_today():
             affects_past = True
         new_log = FoodLog(
             user_id=current_user.id,
@@ -617,7 +618,7 @@ async def batch_delete_food_logs(
         )
     )
     await db.commit()
-    today = date.today()
+    today = local_today()
     if any(d < today for d in affected_dates):
         profile = await _get_or_create_profile(db, current_user)
         await refresh_profile_daily_tdee(db, profile, commit=True)

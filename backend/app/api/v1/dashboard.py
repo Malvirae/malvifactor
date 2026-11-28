@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.api.v1.profile import _get_or_create_profile
 from app.core.database import get_db
+from app.core.timezone import local_today
 from app.models.tracking import FoodLog
 from app.models.user import User
 from app.schemas.dashboard import (
@@ -29,7 +30,7 @@ async def get_weekly_nutrition(
     db: AsyncSession = Depends(get_db),
 ) -> WeeklyNutritionResponse:
     """Return Monday -> Sunday consumed vs target macros for the Dashboard carousel."""
-    today = date.today()
+    today = local_today()
     ref = reference_date or today
     monday = ref - timedelta(days=ref.weekday())
     sunday = monday + timedelta(days=6)

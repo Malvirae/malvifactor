@@ -10,15 +10,35 @@ class FullMetricContext {
     required this.allWeights,
     required this.profile,
     required this.preview,
+    this.tdeeDeltas = const {},
+    this.weightTrendDeltas = const {},
+    this.algorithmStatus,
+    this.validNutritionDays21d,
+    this.windowDays,
+    this.weightsInWindowCount,
   });
 
   final List<AnalyticsPointModel> points;
   final List<WeightEntryModel> allWeights;
   final UserProfileModel profile;
   final CheckinPreviewModel preview;
+  final Map<int, double?> tdeeDeltas;
+  final Map<int, double?> weightTrendDeltas;
+  final String? algorithmStatus;
+  final int? validNutritionDays21d;
+  final int? windowDays;
+  final int? weightsInWindowCount;
 }
 
 DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+DateTime _addDays(DateTime d, int days) => DateTime(d.year, d.month, d.day + days);
+
+int _utcDaysBetween(DateTime from, DateTime to) {
+  final utcFrom = DateTime.utc(from.year, from.month, from.day);
+  final utcTo = DateTime.utc(to.year, to.month, to.day);
+  return utcTo.difference(utcFrom).inDays;
+}
 
 String _dateKey(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -28,30 +48,29 @@ final fullMetricContextProvider = FutureProvider<FullMetricContext>((ref) async 
   final profileRepo = ref.watch(profileRepositoryProvider);
 
   final results = await Future.wait<dynamic>([
-    dashRepo.fetchFullAnalytics(),
+    dashRepo.fetchFullAnalyticsBundle(),
     dashRepo.fetchWeights(),
     profileRepo.fetchProfile(),
     dashRepo.fetchCheckinPreview(),
   ]);
 
   final today = _dateOnly(DateTime.now());
-  final rawPoints = (results[0] as List<AnalyticsPointModel>)
-      .where((p) => !_dateOnly(p.date).isAfter(today))
-      .toList();
+  final bundle = results[0] as AnalyticsBundleModel;
+  final rawPoints =
+      bundle.points.where((p) => !_dateOnly(p.date).isAfter(today)).toList();
   final allWeights = (results[1] as List<WeightEntryModel>)
       .where((w) => !_dateOnly(w.measuredAt.toLocal()).isAfter(today))
       .toList();
   final profile = results[2] as UserProfileModel;
   final preview = results[3] as CheckinPreviewModel;
 
-  // Ensure the timeline covers the earliest weigh-in even if backend caps analytics at 365 days.
+  // Ensure the timeline covers the earliest weigh-in without leaking current target backward.
   final mergedPoints = _mergeWithEarlierWeights(
     rawPoints: rawPoints,
     allWeights: allWeights,
     fallbackTdee: profile.initialTdeeKcal > 0
         ? profile.initialTdeeKcal
         : profile.currentTdeeKcal,
-    fallbackTarget: profile.currentCalorieTarget,
   );
 
   // Also ensure profileProvider stays warm.
@@ -62,6 +81,14 @@ final fullMetricContextProvider = FutureProvider<FullMetricContext>((ref) async 
     allWeights: allWeights,
     profile: profile,
     preview: preview,
+    tdeeDeltas: bundle.tdeeDeltas,
+    weightTrendDeltas: bundle.weightTrendDeltas,
+    algorithmStatus: bundle.algorithmStatus ?? preview.algorithmStatus,
+    validNutritionDays21d:
+        bundle.validNutritionDays21d ?? preview.validNutritionDays21d,
+    windowDays: bundle.windowDays ?? preview.windowDays,
+    weightsInWindowCount:
+        bundle.weightsInWindowCount ?? preview.weightsInWindowCount,
   );
 });
 
@@ -69,7 +96,6 @@ List<AnalyticsPointModel> _mergeWithEarlierWeights({
   required List<AnalyticsPointModel> rawPoints,
   required List<WeightEntryModel> allWeights,
   required double fallbackTdee,
-  required double fallbackTarget,
 }) {
   if (allWeights.isEmpty) return rawPoints;
 
@@ -83,14 +109,15 @@ List<AnalyticsPointModel> _mergeWithEarlierWeights({
 
   if (rawPoints.isEmpty) {
     final today = _dateOnly(DateTime.now());
-    final count = today.difference(earliestWeight).inDays + 1;
-    return List.generate(count < 7 ? 7 : count, (i) {
-      final d = today.subtract(Duration(days: (count < 7 ? 7 : count) - 1 - i));
+    final span = _utcDaysBetween(earliestWeight, today) + 1;
+    final count = span < 7 ? 7 : span;
+    return List.generate(count, (i) {
+      final d = _addDays(today, -(count - 1 - i));
       final w = weightByDay[_dateKey(d)];
       return AnalyticsPointModel(
         date: d,
         intakeKcal: 0,
-        targetKcal: fallbackTarget,
+        targetKcal: null,
         weightKg: w?.weightKg,
         trendWeightKg: w?.trendWeightKg,
         estimatedTdeeKcal: fallbackTdee,
@@ -103,14 +130,14 @@ List<AnalyticsPointModel> _mergeWithEarlierWeights({
     return rawPoints;
   }
 
-  final extraDays = firstAnalyticsDay.difference(earliestWeight).inDays;
+  final extraDays = _utcDaysBetween(earliestWeight, firstAnalyticsDay);
   final prefix = List.generate(extraDays, (i) {
-    final d = earliestWeight.add(Duration(days: i));
+    final d = _addDays(earliestWeight, i);
     final w = weightByDay[_dateKey(d)];
     return AnalyticsPointModel(
       date: d,
       intakeKcal: 0,
-      targetKcal: fallbackTarget,
+      targetKcal: null,
       weightKg: w?.weightKg,
       trendWeightKg: w?.trendWeightKg,
       estimatedTdeeKcal: rawPoints.first.estimatedTdeeKcal > 0
