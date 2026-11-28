@@ -1,11 +1,13 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
-import 'package:malvifactor/core/widgets/pressable_scale.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
@@ -14,89 +16,12 @@ import 'package:malvifactor/features/food_logger/presentation/widgets/food_searc
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/data/journal_repository.dart';
+import 'package:malvifactor/features/journal/providers/journal_providers.dart';
 import 'package:malvifactor/shared/widgets/week_date_strip.dart';
 
+export 'package:malvifactor/features/journal/providers/journal_providers.dart';
+
 enum BatchActionType { copy, move }
-
-final journalDateProvider = StateProvider<DateTime>((ref) => DateTime.now());
-
-class JournalDayNotifier extends AsyncNotifier<DayLogsModel> {
-  @override
-  Future<DayLogsModel> build() async {
-    final date = ref.watch(journalDateProvider);
-    return ref.watch(dashboardRepositoryProvider).fetchDayLogs(date);
-  }
-
-  Future<String?> optimisticDelete(String logId) =>
-      optimisticBatchDelete({logId});
-
-  Future<String?> optimisticBatchDelete(Set<String> logIds) async {
-    final current = state.valueOrNull;
-    if (current == null || logIds.isEmpty) return null;
-
-    final updatedEntries =
-        current.entries.where((entry) => !logIds.contains(entry.id)).toList();
-
-    final newTotals = MacroSummaryModel(
-      kcal: updatedEntries.fold<double>(0, (s, e) => s + e.kcal),
-      proteinG: updatedEntries.fold<double>(0, (s, e) => s + e.proteinG),
-      fatG: updatedEntries.fold<double>(0, (s, e) => s + e.fatG),
-      carbsG: updatedEntries.fold<double>(0, (s, e) => s + e.carbsG),
-    );
-    final newRemaining = MacroSummaryModel(
-      kcal: current.targets.kcal - newTotals.kcal,
-      proteinG: current.targets.proteinG - newTotals.proteinG,
-      fatG: current.targets.fatG - newTotals.fatG,
-      carbsG: current.targets.carbsG - newTotals.carbsG,
-    );
-
-    state = AsyncData(
-      DayLogsModel(
-        date: current.date,
-        entries: updatedEntries,
-        totals: newTotals,
-        targets: current.targets,
-        remaining: newRemaining,
-      ),
-    );
-
-    try {
-      final repo = ref.read(journalRepositoryProvider);
-      if (logIds.length == 1) {
-        await repo.deleteLog(logIds.first);
-      } else {
-        await repo.batchDeleteLogs(logIds.toList());
-      }
-      ref.invalidate(dashboardProvider);
-      return null;
-    } catch (e) {
-      state = AsyncData(current);
-      ref.invalidateSelf();
-      return 'Impossible de supprimer : $e';
-    }
-  }
-}
-
-final journalDayProvider =
-    AsyncNotifierProvider<JournalDayNotifier, DayLogsModel>(
-  JournalDayNotifier.new,
-);
-
-/// Returns YYYY-MM-DD keys of days in the week starting at [monday] that have logged entries.
-final journalWeekLoggedDaysProvider =
-    FutureProvider.family<Set<String>, DateTime>((ref, monday) async {
-  // Re-evaluate automatically whenever dashboard data is invalidated after log mutations.
-  ref.watch(dashboardProvider);
-  final sunday = monday.add(const Duration(days: 6));
-  final summary = await ref
-      .watch(dashboardRepositoryProvider)
-      .fetchLogsSummary(monday, sunday);
-  return {
-    for (final s in summary)
-      if (s.entriesCount > 0)
-        '${s.date.year}-${s.date.month.toString().padLeft(2, '0')}-${s.date.day.toString().padLeft(2, '0')}',
-  };
-});
 
 class JournalScreen extends ConsumerStatefulWidget {
   const JournalScreen({super.key});
@@ -106,21 +31,129 @@ class JournalScreen extends ConsumerStatefulWidget {
 }
 
 class _JournalScreenState extends ConsumerState<JournalScreen> {
+  static const int _kInitialPage = 10000;
+
+  late final DateTime _anchorDate;
+  late final PageController _pageController;
+  late int _displayedPage;
+  int? _programmaticTargetPage;
+
   final Set<String> _selectedIds = {};
   BatchActionType? _pendingBatchAction;
   List<String> _pendingLogIds = [];
-  int _daySlideDirection = 1;
-  double _dragDistanceX = 0;
+  DateTime? _pendingSourceDate;
 
-  void _changeDate(DateTime nextDate) {
-    final current = ref.read(journalDateProvider);
-    final normCur = DateTime(current.year, current.month, current.day);
-    final normNext = DateTime(nextDate.year, nextDate.month, nextDate.day);
-    setState(() {
-      _selectedIds.clear();
-      _daySlideDirection = normNext.isBefore(normCur) ? -1 : 1;
+  DayLogsModel? _lastKnownHeaderDay;
+  final ValueNotifier<double> _sharedScrollOffset = ValueNotifier<double>(0.0);
+  bool _hasUserScrolledVertically = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _anchorDate = normalizeJournalDate(DateTime.now());
+    final initialDate = normalizeJournalDate(ref.read(journalDateProvider));
+    _displayedPage = _pageForDate(initialDate);
+    _pageController = PageController(initialPage: _displayedPage);
+    _pageController.addListener(_onPageScroll);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _schedulePrefetch(initialDate);
     });
+  }
+
+  @override
+  void dispose() {
+    _pageController.removeListener(_onPageScroll);
+    _pageController.dispose();
+    _sharedScrollOffset.dispose();
+    super.dispose();
+  }
+
+  int _pageForDate(DateTime date) =>
+      _kInitialPage + journalDaysBetween(_anchorDate, date);
+
+  DateTime _dateForPage(int page) =>
+      journalAddDays(_anchorDate, page - _kInitialPage);
+
+  void _schedulePrefetch(DateTime centerDate) {
+    final targetKey = journalDateKey(centerDate);
+    prefetchJournalNeighbors(
+      ref,
+      centerDate,
+      isStillRelevant: () =>
+          mounted && journalDateKey(ref.read(journalDateProvider)) == targetKey,
+    );
+  }
+
+  void _onPageScroll() {
+    if (!_pageController.hasClients || _programmaticTargetPage != null) return;
+    final rawPage = _pageController.page;
+    if (rawPage == null) return;
+    final rounded = rawPage.round();
+    if (rounded == _displayedPage) return;
+
+    _displayedPage = rounded;
+    final nextDate = _dateForPage(rounded);
+    HapticFeedback.selectionClick();
+    if (_selectedIds.isNotEmpty) {
+      setState(() => _selectedIds.clear());
+    }
+    ref.read(journalDateProvider.notifier).state = nextDate;
+    _schedulePrefetch(nextDate);
+  }
+
+  void _onPageChanged(int index) {
+    if (_programmaticTargetPage != null) {
+      if (index == _programmaticTargetPage) {
+        _programmaticTargetPage = null;
+      } else {
+        return;
+      }
+    }
+    if (index == _displayedPage) return;
+
+    _displayedPage = index;
+    final nextDate = _dateForPage(index);
+    if (_selectedIds.isNotEmpty) {
+      setState(() => _selectedIds.clear());
+    }
+    ref.read(journalDateProvider.notifier).state = nextDate;
+    _schedulePrefetch(nextDate);
+  }
+
+  void _navigateToDate(DateTime nextDate) {
+    final normNext = normalizeJournalDate(nextDate);
+    final targetPage = _pageForDate(normNext);
+    final delta = (targetPage - _displayedPage).abs();
+
+    if (_selectedIds.isNotEmpty) {
+      setState(() => _selectedIds.clear());
+    }
+    _displayedPage = targetPage;
     ref.read(journalDateProvider.notifier).state = normNext;
+    _schedulePrefetch(normNext);
+
+    if (!_pageController.hasClients || delta == 0) return;
+
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (delta <= 7 && !disableAnim) {
+      _programmaticTargetPage = targetPage;
+      _pageController
+          .animateToPage(
+            targetPage,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (_programmaticTargetPage == targetPage) {
+          _programmaticTargetPage = null;
+        }
+      });
+    } else {
+      _programmaticTargetPage = null;
+      _pageController.jumpToPage(targetPage);
+    }
   }
 
   void _toggleSelection(String id) {
@@ -150,6 +183,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     setState(() {
       _pendingBatchAction = action;
       _pendingLogIds = _selectedIds.toList();
+      _pendingSourceDate = normalizeJournalDate(ref.read(journalDateProvider));
       _selectedIds.clear();
     });
   }
@@ -158,18 +192,21 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     setState(() {
       _pendingBatchAction = null;
       _pendingLogIds = [];
+      _pendingSourceDate = null;
     });
   }
 
   Future<void> _executePendingAtHour(DateTime targetDate, int hour) async {
     final action = _pendingBatchAction;
     final ids = List<String>.from(_pendingLogIds);
+    final sourceDate = _pendingSourceDate;
     if (action == null || ids.isEmpty) return;
 
     final targetTime = TimeOfDay(hour: hour, minute: 0);
     setState(() {
       _pendingBatchAction = null;
       _pendingLogIds = [];
+      _pendingSourceDate = null;
     });
 
     try {
@@ -187,7 +224,10 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           targetTime: targetTime,
         );
       }
-      ref.invalidate(journalDayProvider);
+      ref.invalidate(journalDayByDateProvider(journalDateKey(targetDate)));
+      if (action == BatchActionType.move && sourceDate != null) {
+        ref.invalidate(journalDayByDateProvider(journalDateKey(sourceDate)));
+      }
       ref.invalidate(dashboardProvider);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -231,7 +271,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
         );
       }
       setState(() => _selectedIds.clear());
-      ref.invalidate(journalDayProvider);
+      for (final d in selectedDates) {
+        ref.invalidate(journalDayByDateProvider(journalDateKey(d)));
+      }
       ref.invalidate(dashboardProvider);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -253,7 +295,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     }
   }
 
-  Future<void> _batchDelete() async {
+  Future<void> _batchDelete(String activeDateKey) async {
     final count = _selectedIds.length;
     final confirm = await showDialog<bool>(
       context: context,
@@ -283,7 +325,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     setState(() => _selectedIds.clear());
 
     final error = await ref
-        .read(journalDayProvider.notifier)
+        .read(journalDayByDateProvider(activeDateKey).notifier)
         .optimisticBatchDelete(idsToDelete);
     if (error != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -302,7 +344,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
   ) async {
     final targetDate = await showDatePicker(
       context: context,
-      initialDate: sourceDate.add(const Duration(days: 1)),
+      initialDate: journalAddDays(sourceDate, 1),
       firstDate: DateTime(2020),
       lastDate: DateTime(2035),
       locale: const Locale('fr', 'FR'),
@@ -314,7 +356,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             sourceDate: sourceDate,
             targetDate: targetDate,
           );
-      ref.invalidate(journalDayProvider);
+      ref.invalidate(journalDayByDateProvider(journalDateKey(targetDate)));
       ref.invalidate(dashboardProvider);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -341,13 +383,13 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     WidgetRef ref,
     DateTime targetDate,
   ) async {
-    final yesterday = targetDate.subtract(const Duration(days: 1));
+    final yesterday = journalAddDays(targetDate, -1);
     try {
       await ref.read(journalRepositoryProvider).copyDay(
             sourceDate: yesterday,
             targetDate: targetDate,
           );
-      ref.invalidate(journalDayProvider);
+      ref.invalidate(journalDayByDateProvider(journalDateKey(targetDate)));
       ref.invalidate(dashboardProvider);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -704,7 +746,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     );
 
     if (updated == true) {
-      ref.invalidate(journalDayProvider);
+      ref.invalidate(journalDayByDateProvider(item.loggedDate));
       ref.invalidate(dashboardProvider);
       ref.invalidate(foodSuggestionsProvider);
     }
@@ -712,29 +754,68 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final selectedDate = ref.watch(journalDateProvider);
-    final dayAsync = ref.watch(journalDayProvider);
-    final entries = dayAsync.valueOrNull?.entries ?? const <FoodLogItemModel>[];
+    ref.listen<DateTime>(journalDateProvider, (prev, next) {
+      final targetPage = _pageForDate(next);
+      if (targetPage == _displayedPage) return;
+      final delta = (targetPage - _displayedPage).abs();
+      _displayedPage = targetPage;
+      _schedulePrefetch(next);
+      if (!_pageController.hasClients) return;
+      if (delta <= 7 && !MediaQuery.disableAnimationsOf(context)) {
+        _programmaticTargetPage = targetPage;
+        _pageController
+            .animateToPage(
+              targetPage,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+            )
+            .whenComplete(() {
+          if (_programmaticTargetPage == targetPage) {
+            _programmaticTargetPage = null;
+          }
+        });
+      } else {
+        _programmaticTargetPage = null;
+        _pageController.jumpToPage(targetPage);
+      }
+    });
 
-    final now = DateTime.now();
-    final todayDate = DateTime(now.year, now.month, now.day);
-    final selectedDayOnly =
-        DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
+    final selectedDate = ref.watch(journalDateProvider);
+    final selectedDayOnly = normalizeJournalDate(selectedDate);
+    final selectedKey = journalDateKey(selectedDayOnly);
+
+    final activeDayAsync = ref.watch(journalDayByDateProvider(selectedKey));
+    final activeDay = activeDayAsync.valueOrNull;
+    if (activeDay != null) {
+      _lastKnownHeaderDay = activeDay;
+    }
+
+    final fallbackDay = _lastKnownHeaderDay ??
+        ref.read(dashboardProvider).valueOrNull?.dayLogs;
+    final headerTotals = activeDay?.totals ??
+        fallbackDay?.totals ??
+        const MacroSummaryModel(kcal: 0, proteinG: 0, fatG: 0, carbsG: 0);
+    final headerTargets = activeDay?.targets ??
+        fallbackDay?.targets ??
+        const MacroSummaryModel(kcal: 0, proteinG: 0, fatG: 0, carbsG: 0);
+
+    final entries = activeDay?.entries ?? const <FoodLogItemModel>[];
+
+    final todayDate = normalizeJournalDate(DateTime.now());
     final isToday = selectedDayOnly == todayDate;
     final headerTitle = isToday
         ? 'AUJOURD’HUI'
-        : DateFormat('EEE d MMM', 'fr_FR').format(selectedDate).toUpperCase();
+        : DateFormat('EEE d MMM', 'fr_FR')
+            .format(selectedDayOnly)
+            .toUpperCase();
 
-    final weekMonday =
-        selectedDayOnly.subtract(Duration(days: selectedDayOnly.weekday - 1));
+    final weekMonday = journalWeekMonday(selectedDayOnly);
     final weekLoggedDaysAsync =
         ref.watch(journalWeekLoggedDaysProvider(weekMonday));
     final loggedDayKeys = <String>{
       ...(weekLoggedDaysAsync.valueOrNull ?? const <String>{}),
     };
-    final selectedKey =
-        '${selectedDayOnly.year}-${selectedDayOnly.month.toString().padLeft(2, '0')}-${selectedDayOnly.day.toString().padLeft(2, '0')}';
-    if (dayAsync.hasValue) {
+    if (activeDay != null) {
       if (entries.isNotEmpty) {
         loggedDayKeys.add(selectedKey);
       } else {
@@ -760,7 +841,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                 ),
               )
             : InkWell(
-                onTap: () => _changeDate(todayDate),
+                onTap: () => _navigateToDate(todayDate),
                 borderRadius: BorderRadius.circular(10),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -816,13 +897,13 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             onPressed: () async {
               final picked = await showDatePicker(
                 context: context,
-                initialDate: selectedDate,
+                initialDate: selectedDayOnly,
                 firstDate: DateTime(2020),
                 lastDate: DateTime(2035),
                 locale: const Locale('fr', 'FR'),
               );
               if (picked != null) {
-                _changeDate(picked);
+                _navigateToDate(picked);
               }
             },
           ),
@@ -831,9 +912,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             color: AppColors.surfaceElevated,
             onSelected: (value) {
               if (value == 'copy_to') {
-                _copyToTargetDate(context, ref, selectedDate);
+                _copyToTargetDate(context, ref, selectedDayOnly);
               } else if (value == 'copy_yesterday') {
-                _duplicateYesterdayHere(context, ref, selectedDate);
+                _duplicateYesterdayHere(context, ref, selectedDayOnly);
               }
             },
             itemBuilder: (context) => const [
@@ -853,6 +934,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
         children: [
           Column(
             children: [
+              // Fixed top header strictly outside PageView (zero reload / zero flicker).
               Container(
                 decoration: const BoxDecoration(
                   color: headerSurfaceColor,
@@ -864,18 +946,20 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                 child: Column(
                   children: [
                     WeekDateStrip(
-                      selectedDate: selectedDate,
+                      selectedDate: selectedDayOnly,
                       showHeaderRow: false,
                       loggedDayKeys: loggedDayKeys,
-                      onDateSelected: _changeDate,
+                      onDateSelected: _navigateToDate,
                     ),
                     const SizedBox(height: 11),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: dayAsync.whenOrNull(
-                            data: (day) => _StickyMacroHeader(day: day),
-                          ) ??
-                          const SizedBox(height: 32),
+                      child: RepaintBoundary(
+                        child: _StickyMacroHeader(
+                          totals: headerTotals,
+                          targets: headerTargets,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -887,91 +971,47 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                   onCancel: _cancelPendingBatchAction,
                 ),
               Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onHorizontalDragStart: (_) => _dragDistanceX = 0,
-                  onHorizontalDragUpdate: (details) =>
-                      _dragDistanceX += details.delta.dx,
-                  onHorizontalDragCancel: () => _dragDistanceX = 0,
-                  onHorizontalDragEnd: (details) {
-                    final velocity = details.primaryVelocity ?? 0;
-                    if (velocity > 300 || _dragDistanceX > 65) {
-                      _changeDate(
-                        selectedDate.subtract(const Duration(days: 1)),
-                      );
-                    } else if (velocity < -300 || _dragDistanceX < -65) {
-                      _changeDate(selectedDate.add(const Duration(days: 1)));
-                    }
-                    _dragDistanceX = 0;
-                  },
-                  child: RefreshIndicator(
-                    color: AppColors.calories,
-                    backgroundColor: AppColors.surface,
-                    onRefresh: () => ref.refresh(journalDayProvider.future),
-                    child: dayAsync.when(
-                      skipLoadingOnRefresh: true,
-                      skipLoadingOnReload: true,
-                      loading: () => ListView(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-                        children: const [
-                          SkeletonPulseBox(height: 62, borderRadius: 12),
-                          SizedBox(height: 8),
-                          SkeletonPulseBox(height: 62, borderRadius: 12),
-                          SizedBox(height: 8),
-                          SkeletonPulseBox(height: 62, borderRadius: 12),
-                          SizedBox(height: 8),
-                          SkeletonPulseBox(height: 62, borderRadius: 12),
-                        ],
-                      ),
-                      error: (error, _) => ListView(
-                        padding: const EdgeInsets.all(20),
-                        children: [Text('Erreur : $error')],
-                      ),
-                      data: (day) {
-                        final dateKey = ValueKey(
-                          DateTime(
-                            selectedDate.year,
-                            selectedDate.month,
-                            selectedDate.day,
-                          ),
-                        );
-                        final disableAnim =
-                            MediaQuery.disableAnimationsOf(context);
-                        return AnimatedSwitcher(
-                          duration: disableAnim
-                              ? Duration.zero
-                              : const Duration(milliseconds: 180),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeOutCubic,
-                          transitionBuilder: (child, animation) {
-                            final isIncoming = child.key == dateKey;
-                            final beginOffset = isIncoming
-                                ? Offset(0.12 * _daySlideDirection, 0)
-                                : Offset(-0.12 * _daySlideDirection, 0);
-                            return FadeTransition(
-                              opacity: animation,
-                              child: SlideTransition(
-                                position: Tween<Offset>(
-                                  begin: beginOffset,
-                                  end: Offset.zero,
-                                ).animate(animation),
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: _HourlyTimelineList(
-                            key: dateKey,
-                            selectedDate: selectedDate,
-                            entries: day.entries,
-                            selectedIds: _selectedIds,
+                child: ScrollConfiguration(
+                  behavior: const _JournalSwipeScrollBehavior(),
+                  child: PageView.builder(
+                    controller: _pageController,
+                    allowImplicitScrolling: true,
+                    physics: const PageScrollPhysics(),
+                    onPageChanged: _onPageChanged,
+                    itemBuilder: (context, pageIndex) {
+                      final pageDate = _dateForPage(pageIndex);
+                      final pageDateKey = journalDateKey(pageDate);
+                      final isActivePage = pageIndex == _displayedPage;
+                      return RepaintBoundary(
+                        child: ClipRect(
+                          child: _JournalDayPage(
+                            key: ValueKey<String>(pageDateKey),
+                            date: pageDate,
+                            dateKey: pageDateKey,
+                            isActivePage: isActivePage,
+                            selectedIds: isActivePage
+                                ? _selectedIds
+                                : const <String>{},
                             pendingAction: _pendingBatchAction,
+                            sharedScrollOffset: _sharedScrollOffset,
+                            hasUserScrolledVertically:
+                                _hasUserScrolledVertically,
+                            onVerticalScrollChanged: (offset) {
+                              _hasUserScrolledVertically = true;
+                              _sharedScrollOffset.value = offset;
+                            },
+                            onAutoInitialOffset: (offset) {
+                              if (!_hasUserScrolledVertically) {
+                                _sharedScrollOffset.value = offset;
+                              }
+                            },
                             onAddAtHour: (hour) {
                               if (_pendingBatchAction != null) {
-                                _executePendingAtHour(selectedDate, hour);
+                                _executePendingAtHour(pageDate, hour);
                               } else {
                                 openFoodLoggerSheet(
                                   context,
-                                  targetDate: selectedDate,
+                                  targetDate: pageDate,
                                   initialTime: TimeOfDay(hour: hour, minute: 0),
                                 );
                               }
@@ -983,7 +1023,10 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                             onDeleteItem: (item) async {
                               setState(() => _selectedIds.remove(item.id));
                               final error = await ref
-                                  .read(journalDayProvider.notifier)
+                                  .read(
+                                    journalDayByDateProvider(pageDateKey)
+                                        .notifier,
+                                  )
                                   .optimisticDelete(item.id);
                               if (error != null && context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -995,9 +1038,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                               }
                             },
                           ),
-                        );
-                      },
-                    ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -1024,8 +1067,8 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                     : null,
                 onCopy: () => _startPendingBatchAction(BatchActionType.copy),
                 onMove: () => _startPendingBatchAction(BatchActionType.move),
-                onMultiDateCopy: () => _openMultiDateCopy(selectedDate),
-                onDelete: _batchDelete,
+                onMultiDateCopy: () => _openMultiDateCopy(selectedDayOnly),
+                onDelete: () => _batchDelete(selectedKey),
               ),
             ),
         ],
@@ -1087,10 +1130,241 @@ class _PendingBatchBanner extends StatelessWidget {
   }
 }
 
-class _StickyMacroHeader extends StatelessWidget {
-  const _StickyMacroHeader({required this.day});
+class _JournalSwipeScrollBehavior extends MaterialScrollBehavior {
+  const _JournalSwipeScrollBehavior();
 
-  final DayLogsModel day;
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.unknown,
+      };
+}
+
+class _JournalDayPage extends ConsumerStatefulWidget {
+  const _JournalDayPage({
+    super.key,
+    required this.date,
+    required this.dateKey,
+    required this.isActivePage,
+    required this.selectedIds,
+    required this.pendingAction,
+    required this.sharedScrollOffset,
+    required this.hasUserScrolledVertically,
+    required this.onVerticalScrollChanged,
+    required this.onAutoInitialOffset,
+    required this.onAddAtHour,
+    required this.onToggleSelect,
+    required this.onEditItem,
+    required this.onDeleteItem,
+  });
+
+  final DateTime date;
+  final String dateKey;
+  final bool isActivePage;
+  final Set<String> selectedIds;
+  final BatchActionType? pendingAction;
+  final ValueNotifier<double> sharedScrollOffset;
+  final bool hasUserScrolledVertically;
+  final ValueChanged<double> onVerticalScrollChanged;
+  final ValueChanged<double> onAutoInitialOffset;
+  final ValueChanged<int> onAddAtHour;
+  final ValueChanged<FoodLogItemModel> onToggleSelect;
+  final ValueChanged<FoodLogItemModel> onEditItem;
+  final Future<void> Function(FoodLogItemModel) onDeleteItem;
+
+  @override
+  ConsumerState<_JournalDayPage> createState() => _JournalDayPageState();
+}
+
+class _JournalDayPageState extends ConsumerState<_JournalDayPage> {
+  late final ScrollController _scrollController;
+  bool _didInitialAutoPosition = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController = ScrollController(
+      initialScrollOffset: widget.sharedScrollOffset.value,
+    );
+    widget.sharedScrollOffset.addListener(_syncFromSharedOffset);
+  }
+
+  @override
+  void dispose() {
+    widget.sharedScrollOffset.removeListener(_syncFromSharedOffset);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _syncFromSharedOffset() {
+    // Only align offscreen / non-active pages so the actively viewed page never jumps.
+    if (widget.isActivePage || !_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final target =
+        widget.sharedScrollOffset.value.clamp(0.0, position.maxScrollExtent);
+    if ((position.pixels - target).abs() > 1.0) {
+      _scrollController.jumpTo(target);
+    }
+  }
+
+  void _maybeAutoPositionForToday(List<FoodLogItemModel> entries) {
+    if (_didInitialAutoPosition ||
+        widget.hasUserScrolledVertically ||
+        !widget.isActivePage) {
+      return;
+    }
+    final now = DateTime.now();
+    if (widget.date != normalizeJournalDate(now)) return;
+    _didInitialAutoPosition = true;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      if (widget.hasUserScrolledVertically) return;
+      final position = _scrollController.position;
+      if (position.maxScrollExtent <= 24) return;
+
+      final grouped = <int, int>{};
+      for (final item in entries) {
+        final h = int.tryParse(item.loggedTime.split(':').first) ?? 12;
+        grouped[h] = (grouped[h] ?? 0) + 1;
+      }
+      final hours = <int>{
+        for (var h = 7; h <= 22; h++) h,
+        ...grouped.keys,
+      }.toList()
+        ..sort();
+
+      double yForCurrentHour = 8.0;
+      for (final h in hours) {
+        if (h >= now.hour) break;
+        final count = grouped[h] ?? 0;
+        yForCurrentHour += count == 0 ? 43.0 : (47.0 + count * 76.0);
+      }
+
+      // Only scroll if current hour falls below the visible lower quarter of viewport.
+      final visibleThreshold = position.viewportDimension * 0.72;
+      if (yForCurrentHour > visibleThreshold) {
+        final target = (yForCurrentHour - position.viewportDimension * 0.55)
+            .clamp(0.0, position.maxScrollExtent);
+        if (target > 16) {
+          _scrollController.jumpTo(target);
+          widget.onAutoInitialOffset(target);
+        }
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dayAsync = ref.watch(journalDayByDateProvider(widget.dateKey));
+    final dayData = dayAsync.valueOrNull;
+    final entries = dayData?.entries ?? const <FoodLogItemModel>[];
+
+    if (dayData != null) {
+      _maybeAutoPositionForToday(entries);
+    }
+
+    if (dayAsync.hasError && dayData == null) {
+      return RefreshIndicator(
+        color: AppColors.calories,
+        backgroundColor: AppColors.surface,
+        onRefresh: () =>
+            ref.refresh(journalDayByDateProvider(widget.dateKey).future),
+        child: ListView(
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(24),
+          children: [
+            const SizedBox(height: 36),
+            const Icon(
+              LucideIcons.cloudOff,
+              color: AppColors.textMuted,
+              size: 32,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Impossible de charger cette journée : ${dayAsync.error}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Center(
+              child: OutlinedButton(
+                onPressed: () =>
+                    ref.invalidate(journalDayByDateProvider(widget.dateKey)),
+                child: const Text('Réessayer'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final isColdLoading = dayAsync.isLoading && dayData == null;
+
+    return RefreshIndicator(
+      color: AppColors.calories,
+      backgroundColor: AppColors.surface,
+      onRefresh: () async {
+        final monday = journalWeekMonday(widget.date);
+        ref.invalidate(journalWeekLoggedDaysProvider(monday));
+        final _ =
+            await ref.refresh(journalDayByDateProvider(widget.dateKey).future);
+      },
+      child: NotificationListener<ScrollEndNotification>(
+        onNotification: (notification) {
+          if (widget.isActivePage &&
+              notification.metrics.axis == Axis.vertical &&
+              _scrollController.hasClients) {
+            widget.onVerticalScrollChanged(_scrollController.offset);
+          }
+          return false;
+        },
+        child: Stack(
+          children: [
+            _HourlyTimelineList(
+              controller: _scrollController,
+              selectedDate: widget.date,
+              entries: entries,
+              selectedIds: widget.selectedIds,
+              pendingAction: widget.pendingAction,
+              onAddAtHour: widget.onAddAtHour,
+              onToggleSelect: widget.onToggleSelect,
+              onEditItem: widget.onEditItem,
+              onDeleteItem: widget.onDeleteItem,
+            ),
+            if (isColdLoading)
+              const Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: LinearProgressIndicator(
+                  minHeight: 2,
+                  backgroundColor: Colors.transparent,
+                  valueColor: AlwaysStoppedAnimation<Color>(AppColors.calories),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StickyMacroHeader extends StatelessWidget {
+  const _StickyMacroHeader({
+    required this.totals,
+    required this.targets,
+  });
+
+  final MacroSummaryModel totals;
+  final MacroSummaryModel targets;
 
   @override
   Widget build(BuildContext context) {
@@ -1101,8 +1375,8 @@ class _StickyMacroHeader extends StatelessWidget {
           child: _MiniMacroBar(
             icon: LucideIcons.flame,
             prefix: '',
-            consumed: day.totals.kcal,
-            target: day.targets.kcal,
+            consumed: totals.kcal,
+            target: targets.kcal,
             color: AppColors.calories,
           ),
         ),
@@ -1111,8 +1385,8 @@ class _StickyMacroHeader extends StatelessWidget {
           flex: 10,
           child: _MiniMacroBar(
             prefix: 'P',
-            consumed: day.totals.proteinG,
-            target: day.targets.proteinG,
+            consumed: totals.proteinG,
+            target: targets.proteinG,
             color: AppColors.protein,
           ),
         ),
@@ -1121,8 +1395,8 @@ class _StickyMacroHeader extends StatelessWidget {
           flex: 10,
           child: _MiniMacroBar(
             prefix: 'L',
-            consumed: day.totals.fatG,
-            target: day.targets.fatG,
+            consumed: totals.fatG,
+            target: targets.fatG,
             color: AppColors.fat,
           ),
         ),
@@ -1131,8 +1405,8 @@ class _StickyMacroHeader extends StatelessWidget {
           flex: 10,
           child: _MiniMacroBar(
             prefix: 'G',
-            consumed: day.totals.carbsG,
-            target: day.targets.carbsG,
+            consumed: totals.carbsG,
+            target: targets.carbsG,
             color: AppColors.carbs,
           ),
         ),
@@ -1159,7 +1433,12 @@ class _MiniMacroBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final safeTarget = target <= 0 ? 1.0 : target;
-    final ratio = (consumed / safeTarget).clamp(0.0, 1.0);
+    final ratio =
+        target <= 0 ? 0.0 : (consumed / safeTarget).clamp(0.0, 1.0);
+    final animDuration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1183,22 +1462,55 @@ class _MiniMacroBar extends StatelessWidget {
                   ),
                 ),
               ],
-              Text(
-                '${consumed.round()}/${target.round()}',
-                style: AppTheme.numericStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: consumed),
+                duration: animDuration,
+                curve: Curves.easeOutCubic,
+                builder: (_, animConsumed, __) {
+                  return TweenAnimationBuilder<double>(
+                    tween: Tween<double>(end: target),
+                    duration: animDuration,
+                    curve: Curves.easeOutCubic,
+                    builder: (_, animTarget, __) {
+                      return Text(
+                        '${animConsumed.round()}/${animTarget.round()}',
+                        style: AppTheme.numericStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      );
+                    },
+                  );
+                },
               ),
             ],
           ),
         ),
         const SizedBox(height: 4),
-        AnimatedMacroBar(
-          value: ratio,
-          color: color,
-          minHeight: 4,
-          backgroundColor: AppColors.surfaceElevated,
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: ratio),
+          duration: animDuration,
+          curve: Curves.easeOutCubic,
+          builder: (_, animatedRatio, __) {
+            return Container(
+              height: 4.5,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: AppColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: animatedRatio.clamp(0.0, 1.0),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ],
     );
@@ -1207,7 +1519,7 @@ class _MiniMacroBar extends StatelessWidget {
 
 class _HourlyTimelineList extends StatelessWidget {
   const _HourlyTimelineList({
-    super.key,
+    this.controller,
     required this.selectedDate,
     required this.entries,
     required this.selectedIds,
@@ -1218,6 +1530,7 @@ class _HourlyTimelineList extends StatelessWidget {
     required this.onDeleteItem,
   });
 
+  final ScrollController? controller;
   final DateTime selectedDate;
   final List<FoodLogItemModel> entries;
   final Set<String> selectedIds;
@@ -1242,6 +1555,8 @@ class _HourlyTimelineList extends StatelessWidget {
     final hours = hoursSet.toList()..sort();
 
     return ListView.builder(
+      controller: controller,
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
         12,
         8,

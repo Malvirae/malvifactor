@@ -7,6 +7,7 @@ import 'package:malvifactor/core/services/health_connect_service.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/auth/data/auth_repository.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
+import 'package:malvifactor/features/journal/providers/journal_providers.dart';
 
 enum AuthStatus { unknown, authenticated, unauthenticated }
 
@@ -119,6 +120,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> logout() async {
     await _repo.clearTokens();
+    _ref.invalidate(journalDayByDateProvider);
+    _ref.invalidate(journalWeekLoggedDaysProvider);
     state = const AuthState.unauthenticated();
   }
 

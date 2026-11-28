@@ -29,9 +29,12 @@ class _WeekDateStripState extends State<WeekDateStrip> {
 
   DateTime _normalize(DateTime d) => DateTime(d.year, d.month, d.day);
 
+  DateTime _addDays(DateTime d, int days) =>
+      DateTime(d.year, d.month, d.day + days);
+
   DateTime _mondayOf(DateTime d) {
     final norm = _normalize(d);
-    return norm.subtract(Duration(days: norm.weekday - 1));
+    return _addDays(norm, -(norm.weekday - 1));
   }
 
   bool _isSameDay(DateTime a, DateTime b) =>
@@ -56,7 +59,7 @@ class _WeekDateStripState extends State<WeekDateStrip> {
     HapticFeedback.selectionClick();
     _slideDirection = deltaDays > 0 ? 1 : -1;
     widget.onDateSelected(
-      _normalize(widget.selectedDate).add(Duration(days: deltaDays)),
+      _addDays(_normalize(widget.selectedDate), deltaDays),
     );
   }
 
@@ -65,7 +68,7 @@ class _WeekDateStripState extends State<WeekDateStrip> {
     final normalizedSelected = _normalize(widget.selectedDate);
     final today = _normalize(DateTime.now());
     final monday = _mondayOf(normalizedSelected);
-    final days = List.generate(7, (i) => monday.add(Duration(days: i)));
+    final days = List.generate(7, (i) => _addDays(monday, i));
     final isTodaySelected = _isSameDay(normalizedSelected, today);
 
     return Column(

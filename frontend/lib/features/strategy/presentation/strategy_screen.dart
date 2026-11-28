@@ -9,6 +9,7 @@ import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
+import 'package:malvifactor/features/journal/providers/journal_providers.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
 import 'package:malvifactor/features/profile/presentation/profile_screen.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
@@ -112,6 +113,7 @@ class StrategyScreen extends ConsumerWidget {
       ref.invalidate(strategyProvider);
       ref.invalidate(profileProvider);
       ref.invalidate(dashboardProvider);
+      ref.invalidate(journalDayByDateProvider);
       ref.invalidate(fullMetricContextProvider);
     }
   }

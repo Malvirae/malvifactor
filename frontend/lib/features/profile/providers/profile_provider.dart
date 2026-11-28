@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
+import 'package:malvifactor/features/journal/providers/journal_providers.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
 import 'package:malvifactor/features/strategy/presentation/strategy_screen.dart';
 
@@ -60,6 +61,7 @@ class ProfileNotifier extends StateNotifier<AsyncValue<UserProfileModel>> {
       state = AsyncValue.data(updated);
       _ref.invalidate(dashboardProvider);
       _ref.invalidate(strategyProvider);
+      _ref.invalidate(journalDayByDateProvider);
       return null;
     } on DioException catch (e) {
       final detail = e.response?.data is Map<String, dynamic>

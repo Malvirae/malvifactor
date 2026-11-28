@@ -381,7 +381,9 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
             loggedTime: TimeOfDay(hour: state.targetHour, minute: 0),
             items: state.items.map((e) => e.toBatchPayloadItem()).toList(),
           );
-      _ref.invalidate(journalDayProvider);
+      _ref.invalidate(
+        journalDayByDateProvider(journalDateKey(state.targetDate)),
+      );
       _ref.invalidate(dashboardProvider);
       _ref.invalidate(fullMetricContextProvider);
       _ref.invalidate(foodSuggestionsProvider);

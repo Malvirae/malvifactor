@@ -126,7 +126,9 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
         );
       }
       ref.invalidate(dashboardProvider);
-      ref.invalidate(journalDayProvider);
+      ref.invalidate(
+        journalDayByDateProvider(journalDateKey(widget.targetDate)),
+      );
       ref.invalidate(fullMetricContextProvider);
       ref.invalidate(foodSuggestionsProvider);
       if (!mounted) return;

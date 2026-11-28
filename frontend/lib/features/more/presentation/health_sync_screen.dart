@@ -55,7 +55,7 @@ class HealthSyncScreen extends ConsumerWidget {
                             );
                         ref.invalidate(profileProvider);
                         ref.invalidate(dashboardProvider);
-                        ref.invalidate(journalDayProvider);
+                        ref.invalidate(journalDayByDateProvider);
                         ref.invalidate(fullMetricContextProvider);
                         ref.invalidate(recipesListProvider);
                         ref.invalidate(foodSuggestionsProvider);

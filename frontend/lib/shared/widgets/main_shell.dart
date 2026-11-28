@@ -46,7 +46,8 @@ class _MainShellState extends ConsumerState<MainShell> {
       ref.invalidate(dashboardProvider);
       ref.invalidate(fullMetricContextProvider);
     } else if (index == 1) {
-      ref.invalidate(journalDayProvider);
+      final activeDate = ref.read(journalDateProvider);
+      ref.invalidate(journalDayByDateProvider(journalDateKey(activeDate)));
     } else if (index == 2) {
       ref.invalidate(strategyProvider);
     } else if (index == 3) {
