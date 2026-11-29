@@ -1,6 +1,6 @@
-import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -10,6 +10,7 @@ import 'package:malvifactor/core/services/nutrition_ocr_service.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/data/nutrition_label_parser.dart';
+import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 
 class NutritionLabelScannerScreen extends ConsumerStatefulWidget {
   const NutritionLabelScannerScreen({
@@ -39,23 +40,32 @@ class _NutritionLabelScannerScreenState
   final _carbsCtrl = TextEditingController(text: '0');
   final _fiberCtrl = TextEditingController(text: '0');
 
-  String? _imagePath;
+  Uint8List? _previewBytes;
+  CancelToken? _activeCancelToken;
   bool _isScanning = false;
   bool _isSaving = false;
-  String? _ocrInfo;
+  ParsedNutritionLabel? _lastResult;
+  String? _statusMessage;
+  bool _statusIsWarning = false;
 
   @override
   void initState() {
     super.initState();
-    if (!widget.startManualOnly && NutritionOcrService.isSupported) {
+    if (!widget.startManualOnly) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _pickAndScan(ImageSource.camera);
+        if (!mounted) return;
+        _pickAndAnalyze(
+          NutritionOcrService.isSupported
+              ? ImageSource.camera
+              : ImageSource.gallery,
+        );
       });
     }
   }
 
   @override
   void dispose() {
+    _activeCancelToken?.cancel('dispose');
     _nameCtrl.dispose();
     _brandCtrl.dispose();
     _servingSizeCtrl.dispose();
@@ -68,62 +78,174 @@ class _NutritionLabelScannerScreenState
     super.dispose();
   }
 
-  Future<void> _pickAndScan(ImageSource source) async {
+  void _cancelOngoingAnalysis() {
+    _activeCancelToken?.cancel('cancelled_by_user');
+    _activeCancelToken = null;
+    if (mounted) {
+      setState(() {
+        _isScanning = false;
+        _statusMessage = 'Analyse annulée. Vous pouvez réessayer ou saisir les valeurs.';
+        _statusIsWarning = false;
+      });
+    }
+  }
+
+  bool _isVisionFallbackError(DioException e) {
+    final code = e.response?.statusCode;
+    if (code == 503 || code == 502 || code == 504) return true;
+    if (e.type == DioExceptionType.connectionError ||
+        e.type == DioExceptionType.connectionTimeout ||
+        e.type == DioExceptionType.receiveTimeout ||
+        e.type == DioExceptionType.sendTimeout ||
+        e.type == DioExceptionType.unknown) {
+      return true;
+    }
+    final data = e.response?.data;
+    if (data is Map<String, dynamic>) {
+      final detail = data['detail'];
+      if (detail is Map<String, dynamic> &&
+          detail['code'] == 'vision_not_configured') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<ParsedNutritionLabel?> _runLocalSpatialOcr(String imagePath) async {
+    if (!NutritionOcrService.isSupported) return null;
+    final spatial = await NutritionOcrService.recognizeSpatialFromImagePath(
+      imagePath,
+    );
+    if (spatial == null) return null;
+    if (spatial.lines.isEmpty && spatial.rawText.trim().isEmpty) {
+      return null;
+    }
+    return NutritionLabelParser.parseSpatial(
+      spatial.lines,
+      fallbackRawText: spatial.rawText,
+    );
+  }
+
+  void _applyParsedResult(ParsedNutritionLabel parsed) {
+    if (parsed.kcalPer100g != null) {
+      _kcalCtrl.text = _fmt(parsed.kcalPer100g!);
+    }
+    if (parsed.proteinPer100g != null) {
+      _proteinCtrl.text = _fmt(parsed.proteinPer100g!);
+    }
+    if (parsed.fatPer100g != null) {
+      _fatCtrl.text = _fmt(parsed.fatPer100g!);
+    }
+    if (parsed.carbsPer100g != null) {
+      _carbsCtrl.text = _fmt(parsed.carbsPer100g!);
+    }
+    if (parsed.fiberPer100g != null) {
+      _fiberCtrl.text = _fmt(parsed.fiberPer100g!);
+    }
+    if (parsed.servingSizeG != null && parsed.servingSizeG! > 0) {
+      _servingSizeCtrl.text = _fmt(parsed.servingSizeG!);
+      if (parsed.servingLabel != null &&
+          parsed.servingLabel!.trim().isNotEmpty) {
+        _servingLabelCtrl.text = parsed.servingLabel!.trim();
+      }
+    }
+    if (parsed.name != null &&
+        parsed.name!.trim().isNotEmpty &&
+        _nameCtrl.text.trim().isEmpty) {
+      _nameCtrl.text = parsed.name!.trim();
+    }
+    if (parsed.brand != null &&
+        parsed.brand!.trim().isNotEmpty &&
+        _brandCtrl.text.trim().isEmpty) {
+      _brandCtrl.text = parsed.brand!.trim();
+    }
+  }
+
+  Future<void> _pickAndAnalyze(ImageSource source) async {
+    if (_isScanning) return;
     try {
       final picker = ImagePicker();
       final picked = await picker.pickImage(
         source: source,
-        imageQuality: 90,
-        maxWidth: 1800,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 80,
       );
       if (picked == null || !mounted) return;
 
-      setState(() {
-        _imagePath = picked.path;
-        _isScanning = true;
-        _ocrInfo = null;
-      });
-
-      final rawText =
-          await NutritionOcrService.recognizeTextFromImagePath(picked.path);
+      final bytes = await picked.readAsBytes();
       if (!mounted) return;
 
-      if (rawText == null || rawText.trim().isEmpty) {
+      final cancelToken = CancelToken();
+      _activeCancelToken = cancelToken;
+
+      setState(() {
+        _previewBytes = bytes;
+        _isScanning = true;
+        _lastResult = null;
+        _statusMessage = null;
+        _statusIsWarning = false;
+      });
+
+      ParsedNutritionLabel? result;
+      var fellBackToLocal = false;
+
+      try {
+        result = await ref.read(foodRepositoryProvider).parseNutritionLabelImage(
+              imageBytes: bytes,
+              filename: picked.name.isNotEmpty ? picked.name : 'label.jpg',
+              cancelToken: cancelToken,
+            );
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e)) {
+          return;
+        }
+        if (_isVisionFallbackError(e)) {
+          fellBackToLocal = true;
+          result = await _runLocalSpatialOcr(picked.path);
+        } else {
+          fellBackToLocal = true;
+          result = await _runLocalSpatialOcr(picked.path);
+        }
+      } catch (_) {
+        if (cancelToken.isCancelled) return;
+        fellBackToLocal = true;
+        result = await _runLocalSpatialOcr(picked.path);
+      }
+
+      if (!mounted || cancelToken.isCancelled) return;
+
+      if (result == null || !result.hasAnyValue) {
         setState(() {
           _isScanning = false;
-          _ocrInfo = NutritionOcrService.isSupported
-              ? 'Aucun texte détecté. Complétez manuellement.'
-              : 'OCR disponible sur Android/iOS. Saisissez les valeurs ci-dessous.';
+          _activeCancelToken = null;
+          _lastResult = result;
+          _statusMessage =
+              'Aucune valeur lisible détectée. Essayez avec une photo plus nette ou complétez manuellement.';
+          _statusIsWarning = true;
         });
         return;
       }
 
-      final parsed = NutritionLabelParser.parse(rawText);
-      if (parsed.kcalPer100g != null) {
-        _kcalCtrl.text = _fmt(parsed.kcalPer100g!);
-      }
-      if (parsed.proteinPer100g != null) {
-        _proteinCtrl.text = _fmt(parsed.proteinPer100g!);
-      }
-      if (parsed.fatPer100g != null) {
-        _fatCtrl.text = _fmt(parsed.fatPer100g!);
-      }
-      if (parsed.carbsPer100g != null) {
-        _carbsCtrl.text = _fmt(parsed.carbsPer100g!);
-      }
-      if (parsed.fiberPer100g != null) {
-        _fiberCtrl.text = _fmt(parsed.fiberPer100g!);
-      }
-
+      _applyParsedResult(result);
+      final engineLabel = result.isVisionAi
+          ? 'Vision IA'
+          : (fellBackToLocal ? 'OCR local (hors-ligne)' : 'OCR local');
       setState(() {
         _isScanning = false;
-        _ocrInfo = 'Valeurs extraites par OCR. Vérifiez et complétez le nom.';
+        _activeCancelToken = null;
+        _lastResult = result;
+        _statusMessage =
+            'Valeurs extraites par $engineLabel (${result!.detectedCoreCount}/4 macros). Vérifiez puis enregistrez.';
+        _statusIsWarning = result.confidence == 'low';
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isScanning = false;
-        _ocrInfo = 'Erreur OCR : $e';
+        _activeCancelToken = null;
+        _statusMessage = 'Erreur lors de la capture : $e';
+        _statusIsWarning = true;
       });
     }
   }
@@ -134,7 +256,9 @@ class _NutritionLabelScannerScreenState
       double.tryParse(c.text.trim().replaceAll(',', '.')) ?? 0.0;
 
   Future<void> _save() async {
+    if (_isSaving || _isScanning) return;
     if (!_formKey.currentState!.validate()) return;
+
     setState(() => _isSaving = true);
     try {
       final rawServing = _servingSizeCtrl.text.trim().replaceAll(',', '.');
@@ -145,6 +269,7 @@ class _NutritionLabelScannerScreenState
               parsedServing <= 5000)
           ? parsedServing
           : null;
+
       final food = await ref.read(foodRepositoryProvider).createCustomFood(
             name: _nameCtrl.text.trim(),
             brand: _brandCtrl.text.trim(),
@@ -159,28 +284,38 @@ class _NutritionLabelScannerScreenState
             carbsPer100g: _parse(_carbsCtrl),
             fiberPer100g: _parse(_fiberCtrl),
           );
+
+      ref.invalidate(customFoodsProvider);
+      ref.invalidate(foodSuggestionsProvider);
+
       if (!mounted) return;
       Navigator.of(context).pop<FoodModel>(food);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Erreur lors de la création : $e'),
           backgroundColor: AppColors.error,
         ),
       );
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    const cyan = Color(0xFF22D3EE);
+    final res = _lastResult;
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
           widget.startManualOnly
               ? 'Nouvel aliment (100 g)'
-              : 'Scanner l’étiquette (OCR)',
+              : 'Scanner l’étiquette',
         ),
       ),
       body: Form(
@@ -223,7 +358,7 @@ class _NutritionLabelScannerScreenState
                     child: OutlinedButton.icon(
                       onPressed: _isScanning
                           ? null
-                          : () => _pickAndScan(ImageSource.camera),
+                          : () => _pickAndAnalyze(ImageSource.camera),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(44),
                         side: const BorderSide(color: AppColors.calories),
@@ -233,7 +368,11 @@ class _NutritionLabelScannerScreenState
                         ),
                       ),
                       icon: const Icon(LucideIcons.camera, size: 17),
-                      label: const Text('Caméra OCR'),
+                      label: Text(
+                        _previewBytes == null
+                            ? 'Photo étiquette'
+                            : 'Re-scanner',
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -242,7 +381,7 @@ class _NutritionLabelScannerScreenState
                   child: OutlinedButton.icon(
                     onPressed: _isScanning
                         ? null
-                        : () => _pickAndScan(ImageSource.gallery),
+                        : () => _pickAndAnalyze(ImageSource.gallery),
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size.fromHeight(44),
                       side: const BorderSide(color: AppColors.border),
@@ -257,30 +396,172 @@ class _NutritionLabelScannerScreenState
               ],
             ),
             if (_isScanning) ...[
-              const SizedBox(height: 14),
-              const LinearProgressIndicator(color: AppColors.calories),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: cyan.withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: cyan.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  children: [
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: cyan,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Analyse de l’étiquette...',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Extraction des macros pour 100 g et de la portion',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _cancelOngoingAnalysis,
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.textSecondary,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('Annuler'),
+                    ),
+                  ],
+                ),
+              ),
             ],
-            if (_imagePath != null && !kIsWeb) ...[
+            if (_previewBytes != null) ...[
               const SizedBox(height: 12),
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
                 child: SizedBox(
                   height: 120,
-                  child: Image.file(
-                    File(_imagePath!),
+                  child: Image.memory(
+                    _previewBytes!,
                     fit: BoxFit.cover,
                   ),
                 ),
               ),
             ],
-            if (_ocrInfo != null) ...[
+            if (_statusMessage != null) ...[
               const SizedBox(height: 10),
-              Text(
-                _ocrInfo!,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.calories,
-                  fontWeight: FontWeight.w600,
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: (_statusIsWarning
+                          ? AppColors.warning
+                          : (res?.isVisionAi == true ? cyan : AppColors.calories))
+                      .withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: (_statusIsWarning
+                            ? AppColors.warning
+                            : (res?.isVisionAi == true
+                                ? cyan
+                                : AppColors.calories))
+                        .withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          _statusIsWarning
+                              ? LucideIcons.triangleAlert
+                              : (res?.isVisionAi == true
+                                  ? LucideIcons.sparkles
+                                  : LucideIcons.scanText),
+                          size: 15,
+                          color: _statusIsWarning
+                              ? AppColors.warning
+                              : (res?.isVisionAi == true
+                                  ? cyan
+                                  : AppColors.calories),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _statusMessage!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: _statusIsWarning
+                                  ? AppColors.warning
+                                  : AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (res != null && res.warnings.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      for (final w in res.warnings)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            '• $w',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                    ],
+                    if (!_isScanning) ...[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () => _pickAndAnalyze(
+                            NutritionOcrService.isSupported
+                                ? ImageSource.camera
+                                : ImageSource.gallery,
+                          ),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            foregroundColor: cyan,
+                          ),
+                          icon: const Icon(LucideIcons.refreshCw, size: 13),
+                          label: const Text(
+                            'Re-scanner l’étiquette',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
@@ -412,7 +693,7 @@ class _NutritionLabelScannerScreenState
             ),
             const SizedBox(height: 22),
             ElevatedButton.icon(
-              onPressed: _isSaving ? null : _save,
+              onPressed: (_isSaving || _isScanning) ? null : _save,
               icon: _isSaving
                   ? const SizedBox(
                       width: 18,

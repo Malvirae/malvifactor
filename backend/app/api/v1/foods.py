@@ -2,12 +2,13 @@ from datetime import date, datetime, time, timedelta
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.api.deps import get_current_user
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.timezone import local_now, local_today
 from app.models.food import Food, FoodSource, Recipe
@@ -24,6 +25,15 @@ from app.schemas.food import (
     GroupedFoodItem,
     GroupedFoodSearchResponse,
     GroupedFoodSection,
+    NutritionLabelParseResponse,
+)
+from app.services.label_vision_service import (
+    LabelVisionNotConfiguredError,
+    LabelVisionUpstreamError,
+    MAX_LABEL_IMAGE_BYTES,
+    decode_base64_image,
+    detect_image_mime_type,
+    parse_nutrition_label_with_gemini,
 )
 from app.services.openfoodfacts import (
     get_or_fetch_food_by_barcode,
@@ -1141,6 +1151,107 @@ async def list_custom_foods(
     )
     result = await db.execute(stmt)
     return list(result.scalars().all())
+
+
+@router.post("/parse-label", response_model=NutritionLabelParseResponse)
+async def parse_nutrition_label(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+) -> NutritionLabelParseResponse:
+    """Analyze a nutrition label image (multipart upload or JSON base64) via Gemini Vision."""
+    _ = current_user
+    if not settings.GEMINI_API_KEY or not settings.GEMINI_API_KEY.strip():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "vision_not_configured",
+                "message": "Service Vision IA non configuré (GEMINI_API_KEY absente).",
+            },
+        )
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    image_bytes: bytes = b""
+    declared_mime: str | None = None
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        upload = form.get("file") or form.get("image")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Fichier image manquant (champ 'file').",
+            )
+        image_bytes = await upload.read()
+        declared_mime = getattr(upload, "content_type", None)
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Requête invalide : envoyez un fichier multipart ou un JSON avec image_base64.",
+            ) from exc
+
+        if not isinstance(body, dict) or not body.get("image_base64"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Champ 'image_base64' requis.",
+            )
+        try:
+            image_bytes, data_uri_mime = decode_base64_image(str(body["image_base64"]))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        declared_mime = body.get("mime_type") or data_uri_mime
+
+    if not image_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image vide.",
+        )
+    if len(image_bytes) > MAX_LABEL_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Image trop volumineuse (maximum 8 Mo).",
+        )
+
+    try:
+        resolved_mime = detect_image_mime_type(image_bytes, declared_mime)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    try:
+        parsed = await parse_nutrition_label_with_gemini(
+            image_bytes=image_bytes,
+            mime_type=resolved_mime,
+            api_key=settings.GEMINI_API_KEY,
+            model=settings.GEMINI_VISION_MODEL,
+        )
+    except LabelVisionNotConfiguredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "vision_not_configured",
+                "message": str(exc),
+            },
+        ) from exc
+    except LabelVisionUpstreamError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return NutritionLabelParseResponse(**parsed)
 
 
 @router.get("/barcode/{barcode}", response_model=FoodResponse)

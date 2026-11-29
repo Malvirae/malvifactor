@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -12,6 +13,18 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/nutrition_label_scanner_screen.dart';
+
+enum UnknownBarcodeAction { scanLabel, manual, cancel }
+
+class BarcodeScanResult {
+  const BarcodeScanResult({
+    required this.food,
+    this.isNewlyCreated = false,
+  });
+
+  final FoodModel food;
+  final bool isNewlyCreated;
+}
 
 class BarcodeScannerScreen extends ConsumerStatefulWidget {
   const BarcodeScannerScreen({
@@ -31,6 +44,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
   final TextEditingController _manualController = TextEditingController();
   MobileScannerController? _scannerController;
 
+  bool _isHandlingBarcode = false;
   bool _isSearching = false;
   bool _torchOn = false;
   bool _startingCamera = false;
@@ -97,7 +111,9 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       _stopCamera();
-    } else if (state == AppLifecycleState.resumed && widget.isActive) {
+    } else if (state == AppLifecycleState.resumed &&
+        widget.isActive &&
+        !_isHandlingBarcode) {
       _initAndStartCamera();
     }
   }
@@ -134,7 +150,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
   }
 
   void _handleBarcodeCapture(BarcodeCapture capture) {
-    if (_isSearching || _cameraStartedAt == null) return;
+    if (_isHandlingBarcode || _isSearching || _cameraStartedAt == null) return;
 
     final now = DateTime.now();
     if (now.difference(_cameraStartedAt!) < _autofocusWarmup) {
@@ -167,13 +183,34 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     }
 
     if (_candidateHits >= _requiredConsensusHits) {
+      _isHandlingBarcode = true;
       _resetConsensus();
       HapticFeedback.mediumImpact();
-      _lookupBarcode(bestCode);
+      unawaited(_lookupBarcode(bestCode));
+    }
+  }
+
+  Future<void> _resumeScannerAfterCancel() async {
+    if (!mounted) return;
+    _resetConsensus();
+    setState(() {
+      _isHandlingBarcode = false;
+      _isSearching = false;
+    });
+    if (_useCamera && widget.isActive) {
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (mounted && widget.isActive && !_isHandlingBarcode) {
+        await _initAndStartCamera();
+      }
     }
   }
 
   Future<void> _openManualBarcodeDialog() async {
+    if (_isHandlingBarcode || _isSearching) return;
+    _isHandlingBarcode = true;
+    await _stopCamera();
+    if (!mounted) return;
+
     final ctrl = TextEditingController();
     final entered = await showDialog<String>(
       context: context,
@@ -205,9 +242,11 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     );
     ctrl.dispose();
 
-    if (entered != null && entered.isNotEmpty && mounted) {
-      _resetConsensus();
+    if (!mounted) return;
+    if (entered != null && entered.isNotEmpty) {
       await _lookupBarcode(entered);
+    } else {
+      await _resumeScannerAfterCancel();
     }
   }
 
@@ -307,6 +346,10 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     final clean = barcode.trim();
     if (clean.isEmpty || _isSearching) return;
 
+    _isHandlingBarcode = true;
+    await _stopCamera();
+    if (!mounted) return;
+
     setState(() {
       _isSearching = true;
       _error = null;
@@ -316,10 +359,13 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       final food =
           await ref.read(foodRepositoryProvider).getFoodByBarcode(clean);
       if (!mounted) return;
-      Navigator.of(context).pop<FoodModel>(food);
+      Navigator.of(context).pop<BarcodeScanResult>(
+        BarcodeScanResult(food: food, isNewlyCreated: false),
+      );
     } on DioException catch (e) {
       if (!mounted) return;
       if (e.response?.statusCode == 404) {
+        // Keep _isHandlingBarcode = true and camera stopped while dialog/form run.
         setState(() => _isSearching = false);
         await _handleNotFound(clean);
         return;
@@ -331,51 +377,77 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
         _isSearching = false;
         _error = detail ?? 'Produit introuvable pour le code $clean';
       });
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await _resumeScannerAfterCancel();
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _isSearching = false;
         _error = 'Erreur lors de la recherche du code-barres';
       });
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await _resumeScannerAfterCancel();
     }
   }
 
   Future<void> _handleNotFound(String barcode) async {
-    final choice = await showDialog<String>(
+    // Strictly close the dialog by returning an enum — NEVER push routes inside dialog callbacks.
+    final action = await showDialog<UnknownBarcodeAction>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      barrierDismissible: true,
+      builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('Produit inconnu'),
+        title: const Text('Code-barres non reconnu'),
         content: Text(
           'Le code EAN $barcode est introuvable sur Open Food Facts.\n\nSouhaitez-vous scanner l’étiquette nutritionnelle ou saisir les valeurs manuellement ?',
           style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop('manual'),
-            child: const Text('Saisir manuellement'),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(UnknownBarcodeAction.cancel),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(UnknownBarcodeAction.manual),
+            child: const Text('Entrer manuellement'),
           ),
           ElevatedButton.icon(
-            onPressed: () => Navigator.of(ctx).pop('ocr'),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(UnknownBarcodeAction.scanLabel),
             icon: const Icon(LucideIcons.camera, size: 17),
-            label: const Text('Scanner l’étiquette (OCR)'),
+            label: const Text('Scanner l’étiquette'),
           ),
         ],
       ),
     );
 
-    if (!mounted || choice == null) return;
+    if (!mounted) return;
+    if (action == null || action == UnknownBarcodeAction.cancel) {
+      await _resumeScannerAfterCancel();
+      return;
+    }
+
     final created = await Navigator.of(context).push<FoodModel>(
       MaterialPageRoute(
         builder: (_) => NutritionLabelScannerScreen(
           barcode: barcode,
-          startManualOnly: choice == 'manual',
+          startManualOnly: action == UnknownBarcodeAction.manual,
         ),
       ),
     );
-    if (created != null && mounted) {
-      Navigator.of(context).pop<FoodModel>(created);
+
+    if (!mounted) return;
+    if (created != null) {
+      // Pop directly with isNewlyCreated=true so caller chains straight to QuantityBottomSheet.
+      Navigator.of(context).pop<BarcodeScanResult>(
+        BarcodeScanResult(food: created, isNewlyCreated: true),
+      );
+      return;
     }
+
+    await _resumeScannerAfterCancel();
   }
 
   @override
@@ -670,7 +742,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
                   ],
                   const SizedBox(height: 16),
                   ElevatedButton(
-                    onPressed: _isSearching
+                    onPressed: (_isSearching || _isHandlingBarcode)
                         ? null
                         : () => _lookupBarcode(_manualController.text),
                     child: _isSearching

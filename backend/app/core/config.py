@@ -22,6 +22,9 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: list[str] = ["*"]
 
+    GEMINI_API_KEY: str | None = None
+    GEMINI_VISION_MODEL: str = "gemini-3.5-flash-lite"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

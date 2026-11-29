@@ -1,9 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'package:malvifactor/core/network/dio_client.dart';
+import 'package:malvifactor/features/food_logger/data/nutrition_label_parser.dart';
 
 class FoodModel {
   const FoodModel({
@@ -526,6 +529,29 @@ class FoodRepository {
       '/api/v1/foods/barcode/$clean',
     );
     return FoodModel.fromJson(res.data!);
+  }
+
+  Future<ParsedNutritionLabel> parseNutritionLabelImage({
+    required Uint8List imageBytes,
+    String filename = 'label.jpg',
+    CancelToken? cancelToken,
+  }) async {
+    final formData = FormData.fromMap({
+      'file': MultipartFile.fromBytes(
+        imageBytes,
+        filename: filename,
+      ),
+    });
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/foods/parse-label',
+      data: formData,
+      cancelToken: cancelToken,
+      options: Options(
+        sendTimeout: const Duration(seconds: 20),
+        receiveTimeout: const Duration(seconds: 30),
+      ),
+    );
+    return ParsedNutritionLabel.fromJson(res.data!);
   }
 
   Future<FoodModel> updateFoodServing({

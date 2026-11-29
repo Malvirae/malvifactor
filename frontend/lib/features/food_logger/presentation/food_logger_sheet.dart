@@ -348,10 +348,19 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   }
 
   Future<void> _openBarcodeScanner() async {
-    final food = await Navigator.of(context).push<FoodModel>(
+    final scanResult = await Navigator.of(context).push<BarcodeScanResult>(
       MaterialPageRoute(builder: (_) => const BarcodeScannerScreen()),
     );
-    if (food == null || !mounted) return;
+    if (scanResult == null || !mounted) return;
+
+    if (scanResult.isNewlyCreated) {
+      await _openQuantitySheet(
+        food: scanResult.food,
+        initialQuantityG: scanResult.food.defaultQuantityG,
+        defaultToPortions: scanResult.food.hasServing,
+      );
+      return;
+    }
 
     final reviewed = await showModalBottomSheet<FoodModel>(
       context: context,
@@ -360,7 +369,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (_) => BarcodeReviewSheet(food: food),
+      builder: (_) => BarcodeReviewSheet(food: scanResult.food),
     );
     if (reviewed != null && mounted) {
       await _openQuantitySheet(

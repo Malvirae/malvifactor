@@ -65,6 +65,23 @@ class FoodServingUpdate(BaseModel):
     serving_label: str | None = Field(default=None, max_length=100)
 
 
+class NutritionLabelParseResponse(BaseModel):
+    """Structured nutrition label values extracted by Vision AI."""
+
+    kcal_per_100g: float | None = None
+    protein_per_100g: float | None = None
+    fat_per_100g: float | None = None
+    carbs_per_100g: float | None = None
+    fiber_per_100g: float | None = None
+    serving_size_g: float | None = None
+    serving_label: str | None = None
+    name: str | None = None
+    brand: str | None = None
+    engine: Literal["gemini_vision"] = "gemini_vision"
+    confidence: Literal["high", "medium", "low"] = "low"
+    warnings: list[str] = Field(default_factory=list)
+
+
 class FoodResponse(FoodBase):
     """Serialized food representation."""
 
