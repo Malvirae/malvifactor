@@ -44,7 +44,7 @@ final strategyProvider = FutureProvider<StrategyData>((ref) async {
   );
 });
 
-/// True whenever the backend reports the check-in window is open (eve J-1 + day J with >= 5d gap).
+/// True ONLY when the official check-in day is reached or overdue (never on Early eve).
 final strategyCheckinBadgeProvider = Provider<bool>((ref) {
   final strategyAsync = ref.watch(strategyProvider);
   return strategyAsync.maybeWhen(
@@ -58,6 +58,7 @@ class StrategyScreen extends ConsumerWidget {
 
   int _daysUntilCheckin(UserProfileModel profile, CheckinPreviewModel preview) {
     if (preview.isDue) return 0;
+    if (preview.isEarlyAvailable) return 1;
     final todayWeekday = DateTime.now().weekday - 1; // 0=Mon..6=Sun
     var diff = (profile.checkinDay - todayWeekday) % 7;
     if (diff == 0) diff = 7;
@@ -142,6 +143,9 @@ class StrategyScreen extends ConsumerWidget {
             children: [Text('Erreur : $e')],
           ),
           data: (data) {
+            final isDue = data.preview.isDue;
+            final isEarly = !isDue && data.preview.isEarlyAvailable;
+            final canCheckin = data.preview.canCheckin;
             final daysLeft = _daysUntilCheckin(data.profile, data.preview);
             final ringProgress = ((7 - daysLeft) / 7.0).clamp(0.1, 1.0);
             const dayLetters = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
@@ -156,7 +160,7 @@ class StrategyScreen extends ConsumerWidget {
                     child: CustomPaint(
                       painter: _CountdownRingPainter(
                         progress: ringProgress,
-                        color: data.preview.isDue
+                        color: isDue
                             ? AppColors.calories
                             : AppColors.textPrimary,
                       ),
@@ -165,22 +169,26 @@ class StrategyScreen extends ConsumerWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              data.preview.isDue
+                              isDue
                                   ? 'CHECK-IN'
-                                  : '$daysLeft ${daysLeft > 1 ? 'JOURS' : 'JOUR'}',
+                                  : isEarly
+                                      ? 'J-1'
+                                      : '$daysLeft ${daysLeft > 1 ? 'JOURS' : 'JOUR'}',
                               style: AppTheme.numericStyle(
                                 fontSize: 22,
                                 fontWeight: FontWeight.w800,
-                                color: data.preview.isDue
+                                color: isDue
                                     ? AppColors.calories
                                     : AppColors.textPrimary,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              data.preview.isDue
+                              isDue
                                   ? 'disponible'
-                                  : 'avant le check-in',
+                                  : isEarly
+                                      ? 'Demain'
+                                      : 'avant le check-in',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: AppColors.textSecondary,
@@ -197,18 +205,25 @@ class StrategyScreen extends ConsumerWidget {
                   child: Column(
                     children: [
                       OutlinedButton.icon(
-                        onPressed: data.preview.isDue
+                        onPressed: canCheckin
                             ? () => _openCheckinReview(context, ref, data)
                             : null,
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: data.preview.isDue
+                          foregroundColor: isDue
                               ? AppColors.calories
-                              : AppColors.textMuted,
+                              : isEarly
+                                  ? AppColors.textPrimary
+                                  : AppColors.textMuted,
+                          backgroundColor: isEarly
+                              ? AppColors.calories.withValues(alpha: 0.08)
+                              : Colors.transparent,
                           disabledForegroundColor: AppColors.textMuted,
                           side: BorderSide(
-                            color: data.preview.isDue
+                            color: isDue
                                 ? AppColors.calories
-                                : AppColors.border,
+                                : isEarly
+                                    ? AppColors.calories.withValues(alpha: 0.55)
+                                    : AppColors.border,
                           ),
                           padding: const EdgeInsets.symmetric(
                             horizontal: 20,
@@ -218,16 +233,29 @@ class StrategyScreen extends ConsumerWidget {
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                        icon: const Icon(LucideIcons.calendarCheck, size: 18),
-                        label: const Text(
-                          'Check-In',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                        icon: Icon(
+                          isEarly ? LucideIcons.zap : LucideIcons.calendarCheck,
+                          size: 18,
+                          color: isEarly ? AppColors.calories : null,
+                        ),
+                        label: Text(
+                          isEarly ? 'Check-In Early' : 'Check-In',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
-                      if (!data.preview.isDue) ...[
+                      if (isEarly) ...[
                         const SizedBox(height: 8),
                         Text(
-                          'Disponible ${_weekdayName((data.profile.checkinDay - 1) % 7)} ou ${_weekdayName(data.profile.checkinDay)}',
+                          'Bilan officiel demain (${_weekdayName(data.profile.checkinDay)}) · disponible en avance',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ] else if (!isDue) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Disponible ${_weekdayName((data.profile.checkinDay - 1) % 7)} (Early) ou ${_weekdayName(data.profile.checkinDay)}',
                           style: const TextStyle(
                             fontSize: 12,
                             color: AppColors.textSecondary,
@@ -575,9 +603,11 @@ class _CheckinReviewSheetState extends ConsumerState<_CheckinReviewSheet> {
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'Bilan hebdomadaire',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+          Text(
+            p.isEarlyAvailable && !p.isDue
+                ? 'Bilan hebdomadaire (Early)'
+                : 'Bilan hebdomadaire',
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 4),
           Text(
@@ -641,7 +671,7 @@ class _CheckinReviewSheetState extends ConsumerState<_CheckinReviewSheet> {
           ),
           const SizedBox(height: 18),
           ElevatedButton(
-            onPressed: (_submitting || !p.isDue) ? null : _accept,
+            onPressed: (_submitting || !p.canCheckin) ? null : _accept,
             child: _submitting
                 ? const SizedBox(
                     width: 20,

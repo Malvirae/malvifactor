@@ -10,6 +10,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.core.timezone import to_local_date
 from app.services.tdee_math import (
     clamp_checkin_target_kcal,
+    compute_checkin_availability,
     compute_ewma_daily_trends,
     compute_macro_targets_pure,
     compute_maintain_effective_rate,
@@ -225,6 +226,80 @@ class TestAdaptiveTdeeSeriesAndDeltas(unittest.TestCase):
         self.assertEqual(res.weight_trend_deltas["14"], 0.0)
         self.assertIsNone(res.weight_trend_deltas["30"])
         self.assertIsNone(res.weight_trend_deltas["90"])
+
+
+class TestCheckinAvailability(unittest.TestCase):
+    def test_eve_returns_early_available_and_not_due(self) -> None:
+        # Check-in configured on Monday (0); today is Sunday 2026-11-29 (weekday == 6).
+        sunday = date(2026, 11, 29)
+        self.assertEqual(sunday.weekday(), 6)
+
+        # First ever check-in on Sunday -> Early only
+        is_due, is_early, can_checkin = compute_checkin_availability(
+            ref_date=sunday,
+            checkin_day=0,
+            last_checkin_date=None,
+        )
+        self.assertFalse(is_due)
+        self.assertTrue(is_early)
+        self.assertTrue(can_checkin)
+
+        # Previous check-in was last Monday (6 days ago -> >= 5 and < 7) -> Early only
+        is_due2, is_early2, can_checkin2 = compute_checkin_availability(
+            ref_date=sunday,
+            checkin_day=0,
+            last_checkin_date=date(2026, 11, 23),
+        )
+        self.assertFalse(is_due2)
+        self.assertTrue(is_early2)
+        self.assertTrue(can_checkin2)
+
+    def test_scheduled_day_and_overdue_return_due_and_not_early(self) -> None:
+        # Monday 2026-11-30 (weekday == 0), configured Monday (0)
+        monday = date(2026, 11, 30)
+        self.assertEqual(monday.weekday(), 0)
+        is_due, is_early, can_checkin = compute_checkin_availability(
+            ref_date=monday,
+            checkin_day=0,
+            last_checkin_date=date(2026, 11, 23),
+        )
+        self.assertTrue(is_due)
+        self.assertFalse(is_early)
+        self.assertTrue(can_checkin)
+
+        # Tuesday 2026-12-01 (missed Monday, last check-in 8 days ago -> overdue >= 7d)
+        tuesday = date(2026, 12, 1)
+        is_due_ov, is_early_ov, can_ov = compute_checkin_availability(
+            ref_date=tuesday,
+            checkin_day=0,
+            last_checkin_date=date(2026, 11, 23),
+        )
+        self.assertTrue(is_due_ov)
+        self.assertFalse(is_early_ov)
+        self.assertTrue(can_ov)
+
+    def test_locked_after_recent_early_checkin_or_midweek(self) -> None:
+        # User already accepted Early Check-In on Sunday; on Monday (1 day later) -> locked
+        monday = date(2026, 11, 30)
+        is_due, is_early, can_checkin = compute_checkin_availability(
+            ref_date=monday,
+            checkin_day=0,
+            last_checkin_date=date(2026, 11, 29),
+        )
+        self.assertFalse(is_due)
+        self.assertFalse(is_early)
+        self.assertFalse(can_checkin)
+
+        # Mid-week Wednesday with no prior check-in -> locked
+        wednesday = date(2026, 12, 2)
+        is_due_w, is_early_w, can_w = compute_checkin_availability(
+            ref_date=wednesday,
+            checkin_day=0,
+            last_checkin_date=None,
+        )
+        self.assertFalse(is_due_w)
+        self.assertFalse(is_early_w)
+        self.assertFalse(can_w)
 
 
 if __name__ == "__main__":

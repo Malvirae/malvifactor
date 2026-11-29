@@ -28,6 +28,8 @@ class CheckinPreviewResponse(BaseModel):
     new_carbs_g: float
     confidence: Literal["low", "medium", "high"]
     is_due: bool
+    is_early_available: bool = False
+    can_checkin: bool = False
 
 
 class WeeklyCheckinResponse(BaseModel):

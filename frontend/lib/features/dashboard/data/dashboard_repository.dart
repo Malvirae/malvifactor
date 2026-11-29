@@ -215,7 +215,9 @@ class CheckinPreviewModel {
     required this.newCarbsG,
     required this.confidence,
     required this.isDue,
-  });
+    this.isEarlyAvailable = false,
+    bool? canCheckin,
+  }) : canCheckin = canCheckin ?? (isDue || isEarlyAvailable);
 
   final DateTime checkinDate;
   final DateTime periodStart;
@@ -237,6 +239,8 @@ class CheckinPreviewModel {
   final double newCarbsG;
   final String confidence;
   final bool isDue;
+  final bool isEarlyAvailable;
+  final bool canCheckin;
 
   static String _statusFromConfidence(String confidence) {
     switch (confidence) {
@@ -275,6 +279,8 @@ class CheckinPreviewModel {
       newCarbsG: (json['new_carbs_g'] as num).toDouble(),
       confidence: confidence,
       isDue: json['is_due'] as bool,
+      isEarlyAvailable: (json['is_early_available'] as bool?) ?? false,
+      canCheckin: json['can_checkin'] as bool?,
     );
   }
 }

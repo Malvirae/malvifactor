@@ -37,6 +37,7 @@ from app.services.tdee_math import (
     DailyTdeeSeriesResult,
     MacroTargets,
     clamp_checkin_target_kcal,
+    compute_checkin_availability,
     compute_ewma_daily_trends,
     compute_macro_targets_pure,
     compute_maintain_effective_rate,
@@ -89,6 +90,7 @@ __all__ = [
     "calculate_macro_targets",
     "clamp_checkin_target_kcal",
     "compute_adaptive_checkin",
+    "compute_checkin_availability",
     "compute_daily_tdee_series",
     "compute_ewma_daily_trends",
     "compute_maintain_effective_rate",
@@ -298,6 +300,8 @@ class CheckinComputation:
     new_carbs_g: float
     confidence: Literal["low", "medium", "high"]
     is_due: bool
+    is_early_available: bool
+    can_checkin: bool
 
 
 async def recalculate_weight_trends(
@@ -506,14 +510,11 @@ async def compute_adaptive_checkin(
         target_kcal_override=proposed_target_kcal,
     )
 
-    today_wd = ref_date.weekday()
-    expected_wd = profile.checkin_day
-    eve_wd = (expected_wd - 1) % 7
-    is_window_open = today_wd == expected_wd or today_wd == eve_wd
-    no_recent_checkin = (
-        last_checkin_date is None or (ref_date - last_checkin_date).days >= 5
+    is_due, is_early_available, can_checkin = compute_checkin_availability(
+        ref_date=ref_date,
+        checkin_day=profile.checkin_day,
+        last_checkin_date=last_checkin_date,
     )
-    is_due = is_window_open and no_recent_checkin
 
     return CheckinComputation(
         checkin_date=ref_date,
@@ -536,4 +537,6 @@ async def compute_adaptive_checkin(
         new_carbs_g=macros.carbs_g,
         confidence=status_to_confidence(series.algorithm_status),
         is_due=is_due,
+        is_early_available=is_early_available,
+        can_checkin=can_checkin,
     )

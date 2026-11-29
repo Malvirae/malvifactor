@@ -70,6 +70,8 @@ async def preview_checkin(
         new_carbs_g=comp.new_carbs_g,
         confidence=comp.confidence,
         is_due=comp.is_due,
+        is_early_available=comp.is_early_available,
+        can_checkin=comp.can_checkin,
     )
 
 
@@ -90,10 +92,10 @@ async def accept_checkin(
     old_carbs = profile.current_carbs_g
 
     comp = await compute_adaptive_checkin(db, profile)
-    if not comp.is_due:
+    if not comp.can_checkin:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Le check-in n'est disponible que la veille ou le jour prévu.",
+            detail="Le check-in n'est disponible que la veille (Early) ou le jour prévu.",
         )
 
     checkin = WeeklyCheckin(

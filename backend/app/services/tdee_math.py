@@ -151,6 +151,39 @@ def status_to_confidence(
     return "low"
 
 
+def compute_checkin_availability(
+    *,
+    ref_date: date,
+    checkin_day: int,
+    last_checkin_date: date | None,
+) -> tuple[bool, bool, bool]:
+    """Return (is_due, is_early_available, can_checkin) separating day-J/overdue from eve Early.
+
+    - is_due: True ONLY if enough_days_since_last (>= 5d or none) AND
+      (today is the configured checkin_day OR an existing last check-in is >= 7d overdue).
+    - is_early_available: True ONLY if not is_due, enough_days_since_last, AND
+      today is strictly the eve ((checkin_day - 1) % 7).
+    - can_checkin: is_due or is_early_available.
+    """
+    enough_days_since_last = (
+        last_checkin_date is None or (ref_date - last_checkin_date).days >= 5
+    )
+    is_scheduled_day = ref_date.weekday() == checkin_day
+    is_overdue = (
+        last_checkin_date is not None and (ref_date - last_checkin_date).days >= 7
+    )
+    is_due = enough_days_since_last and (is_scheduled_day or is_overdue)
+
+    eve_wd = (checkin_day - 1) % 7
+    is_early_available = (
+        (not is_due)
+        and enough_days_since_last
+        and (ref_date.weekday() == eve_wd)
+    )
+    can_checkin = is_due or is_early_available
+    return is_due, is_early_available, can_checkin
+
+
 def compute_ewma_daily_trends(
     measurements: Sequence[tuple[datetime, float]],
 ) -> dict[date, float]:
