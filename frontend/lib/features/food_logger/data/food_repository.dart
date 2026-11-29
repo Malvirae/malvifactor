@@ -14,7 +14,7 @@ class FoodModel {
     required this.name,
     this.brand,
     this.stores,
-    required this.servingSizeG,
+    this.servingSizeG,
     this.servingLabel,
     required this.kcalPer100g,
     required this.proteinPer100g,
@@ -38,7 +38,7 @@ class FoodModel {
   final String name;
   final String? brand;
   final String? stores;
-  final double servingSizeG;
+  final double? servingSizeG;
   final String? servingLabel;
   final double kcalPer100g;
   final double proteinPer100g;
@@ -54,11 +54,46 @@ class FoodModel {
   final double? fatPerServing;
   final double? carbsPerServing;
 
+  bool get isRecipe => source == 'recipe';
+  bool get hasServing => servingSizeG != null && servingSizeG! > 0;
+  double? get effectiveServingWeightG =>
+      isRecipe ? servingWeightG : (hasServing ? servingSizeG : null);
+
   double get defaultQuantityG => (lastQuantityG != null && lastQuantityG! > 0)
       ? lastQuantityG!
       : ((servingWeightG != null && servingWeightG! > 0)
           ? servingWeightG!
-          : (servingSizeG > 0 ? servingSizeG : 100.0));
+          : (hasServing ? servingSizeG! : 100.0));
+
+  FoodModel copyWithServing({
+    required double? servingSizeG,
+    required String? servingLabel,
+  }) {
+    return FoodModel(
+      id: id,
+      source: source,
+      category: category,
+      externalId: externalId,
+      name: name,
+      brand: brand,
+      stores: stores,
+      servingSizeG: servingSizeG,
+      servingLabel: servingLabel,
+      kcalPer100g: kcalPer100g,
+      proteinPer100g: proteinPer100g,
+      fatPer100g: fatPer100g,
+      carbsPer100g: carbsPer100g,
+      fiberPer100g: fiberPer100g,
+      lastQuantityG: lastQuantityG,
+      servings: servings,
+      totalWeightG: totalWeightG,
+      servingWeightG: servingWeightG,
+      kcalPerServing: kcalPerServing,
+      proteinPerServing: proteinPerServing,
+      fatPerServing: fatPerServing,
+      carbsPerServing: carbsPerServing,
+    );
+  }
 
   factory FoodModel.fromJson(Map<String, dynamic> json) {
     return FoodModel(
@@ -69,7 +104,7 @@ class FoodModel {
       name: json['name'] as String,
       brand: json['brand'] as String?,
       stores: json['stores'] as String?,
-      servingSizeG: (json['serving_size_g'] as num).toDouble(),
+      servingSizeG: (json['serving_size_g'] as num?)?.toDouble(),
       servingLabel: json['serving_label'] as String?,
       kcalPer100g: (json['kcal_per_100g'] as num).toDouble(),
       proteinPer100g: (json['protein_per_100g'] as num).toDouble(),
@@ -97,7 +132,7 @@ class FoodSuggestionItemModel {
     required this.name,
     this.brand,
     this.stores,
-    required this.servingSizeG,
+    this.servingSizeG,
     this.servingLabel,
     required this.kcalPer100g,
     required this.proteinPer100g,
@@ -128,7 +163,7 @@ class FoodSuggestionItemModel {
   final String name;
   final String? brand;
   final String? stores;
-  final double servingSizeG;
+  final double? servingSizeG;
   final String? servingLabel;
   final double kcalPer100g;
   final double proteinPer100g;
@@ -187,7 +222,7 @@ class FoodSuggestionItemModel {
       name: json['name'] as String,
       brand: json['brand'] as String?,
       stores: json['stores'] as String?,
-      servingSizeG: (json['serving_size_g'] as num).toDouble(),
+      servingSizeG: (json['serving_size_g'] as num?)?.toDouble(),
       servingLabel: json['serving_label'] as String?,
       kcalPer100g: (json['kcal_per_100g'] as num).toDouble(),
       proteinPer100g: (json['protein_per_100g'] as num).toDouble(),
@@ -248,7 +283,7 @@ class GroupedFoodItemModel {
     required this.name,
     this.brand,
     this.stores,
-    required this.servingSizeG,
+    this.servingSizeG,
     this.servingLabel,
     required this.kcalPer100g,
     required this.proteinPer100g,
@@ -277,7 +312,7 @@ class GroupedFoodItemModel {
   final String name;
   final String? brand;
   final String? stores;
-  final double servingSizeG;
+  final double? servingSizeG;
   final String? servingLabel;
   final double kcalPer100g;
   final double proteinPer100g;
@@ -301,11 +336,13 @@ class GroupedFoodItemModel {
   bool get isRecipe => itemType == 'recipe';
   bool get isQuickAdd => itemType == 'quick_add';
 
+  bool get hasServing => servingSizeG != null && servingSizeG! > 0;
+
   double get defaultQuantityG => (lastQuantityG != null && lastQuantityG! > 0)
       ? lastQuantityG!
       : ((servingWeightG != null && servingWeightG! > 0)
           ? servingWeightG!
-          : (servingSizeG > 0 ? servingSizeG : 100.0));
+          : (hasServing ? servingSizeG! : 100.0));
 
   FoodModel toFoodModel() => FoodModel(
         id: id,
@@ -340,7 +377,7 @@ class GroupedFoodItemModel {
       name: json['name'] as String,
       brand: json['brand'] as String?,
       stores: json['stores'] as String?,
-      servingSizeG: (json['serving_size_g'] as num?)?.toDouble() ?? 100.0,
+      servingSizeG: (json['serving_size_g'] as num?)?.toDouble(),
       servingLabel: json['serving_label'] as String?,
       kcalPer100g: (json['kcal_per_100g'] as num).toDouble(),
       proteinPer100g: (json['protein_per_100g'] as num).toDouble(),
@@ -491,11 +528,28 @@ class FoodRepository {
     return FoodModel.fromJson(res.data!);
   }
 
+  Future<FoodModel> updateFoodServing({
+    required String foodId,
+    required double? servingSizeG,
+    String? servingLabel,
+  }) async {
+    final res = await _dio.patch<Map<String, dynamic>>(
+      '/api/v1/foods/$foodId/serving',
+      data: {
+        'serving_size_g': servingSizeG,
+        'serving_label':
+            servingSizeG == null ? null : (servingLabel?.trim().isNotEmpty == true ? servingLabel!.trim() : null),
+      },
+    );
+    return FoodModel.fromJson(res.data!);
+  }
+
   Future<FoodModel> createCustomFood({
     required String name,
     String? brand,
     String? externalId,
-    double servingSizeG = 100.0,
+    double? servingSizeG,
+    String? servingLabel,
     required double kcalPer100g,
     required double proteinPer100g,
     required double fatPer100g,
@@ -509,7 +563,13 @@ class FoodRepository {
         if (brand != null && brand.trim().isNotEmpty) 'brand': brand.trim(),
         if (externalId != null && externalId.trim().isNotEmpty)
           'external_id': externalId.trim(),
-        'serving_size_g': servingSizeG,
+        if (servingSizeG != null && servingSizeG > 0)
+          'serving_size_g': servingSizeG,
+        if (servingSizeG != null &&
+            servingSizeG > 0 &&
+            servingLabel != null &&
+            servingLabel.trim().isNotEmpty)
+          'serving_label': servingLabel.trim(),
         'kcal_per_100g': kcalPer100g,
         'protein_per_100g': proteinPer100g,
         'fat_per_100g': fatPer100g,
@@ -531,7 +591,9 @@ class FoodRepository {
     required String foodId,
     required String name,
     String? brand,
-    required double servingSizeG,
+    double? servingSizeG,
+    String? servingLabel,
+    bool updateServing = true,
     required double kcalPer100g,
     required double proteinPer100g,
     required double fatPer100g,
@@ -543,7 +605,13 @@ class FoodRepository {
       data: {
         'name': name.trim(),
         'brand': brand?.trim() ?? '',
-        'serving_size_g': servingSizeG,
+        if (updateServing) 'serving_size_g': servingSizeG,
+        if (updateServing)
+          'serving_label': servingSizeG == null
+              ? null
+              : (servingLabel?.trim().isNotEmpty == true
+                  ? servingLabel!.trim()
+                  : null),
         'kcal_per_100g': kcalPer100g,
         'protein_per_100g': proteinPer100g,
         'fat_per_100g': fatPer100g,
@@ -562,6 +630,9 @@ class FoodRepository {
     required String foodId,
     required String name,
     String? brand,
+    double? servingSizeG,
+    String? servingLabel,
+    bool updateServing = false,
     required double kcalPer100g,
     required double proteinPer100g,
     required double fatPer100g,
@@ -573,6 +644,13 @@ class FoodRepository {
       data: {
         'name': name.trim(),
         if (brand != null) 'brand': brand.trim(),
+        if (updateServing) 'serving_size_g': servingSizeG,
+        if (updateServing)
+          'serving_label': servingSizeG == null
+              ? null
+              : (servingLabel?.trim().isNotEmpty == true
+                  ? servingLabel!.trim()
+                  : null),
         'kcal_per_100g': kcalPer100g,
         'protein_per_100g': proteinPer100g,
         'fat_per_100g': fatPer100g,

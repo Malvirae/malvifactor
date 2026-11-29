@@ -11,8 +11,10 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, Base, engine, get_db
 from app.core.timezone import to_local_date
+from app.models.food import Food, FoodSource
 from app.models.tracking import TargetHistory, WeeklyCheckin
 from app.models.user import User, UserProfile
+from app.services.serving_parser import parse_off_serving
 from app.services.tdee_engine import recalculate_weight_trends
 
 
@@ -121,6 +123,41 @@ async def _backfill_weight_trends_and_goal_starts() -> None:
             await session.commit()
 
 
+async def _normalize_cached_food_servings() -> None:
+    """Idempotently normalize legacy cached OFF serving labels and aberrant serving sizes."""
+    async with AsyncSessionLocal() as session:
+        res = await session.execute(
+            select(Food).where(
+                Food.source == FoodSource.OFF,
+                Food.serving_label.is_not(None),
+            )
+        )
+        updated = False
+        for food in res.scalars().all():
+            parsed_g, parsed_label = parse_off_serving(
+                food.serving_size_g, food.serving_label
+            )
+            if parsed_g != food.serving_size_g or parsed_label != food.serving_label:
+                food.serving_size_g = parsed_g
+                food.serving_label = parsed_label
+                updated = True
+
+        # Clear any aberrant serving_size_g values (<= 0 or > 5000)
+        bad_res = await session.execute(
+            select(Food).where(
+                Food.serving_size_g.is_not(None),
+                (Food.serving_size_g <= 0.0) | (Food.serving_size_g > 5000.0),
+            )
+        )
+        for food in bad_res.scalars().all():
+            food.serving_size_g = None
+            food.serving_label = None
+            updated = True
+
+        if updated:
+            await session.commit()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Create database tables, pg_trgm extension, and indexes on startup."""
@@ -154,6 +191,36 @@ async def lifespan(_: FastAPI):
             text(
                 "ALTER TABLE foods "
                 "ADD COLUMN IF NOT EXISTS stores VARCHAR(255);"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE foods "
+                "ADD COLUMN IF NOT EXISTS serving_size_g DOUBLE PRECISION;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE foods "
+                "ADD COLUMN IF NOT EXISTS serving_label VARCHAR(100);"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE foods "
+                "ALTER COLUMN serving_size_g DROP NOT NULL;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE foods "
+                "ALTER COLUMN serving_size_g DROP DEFAULT;"
+            )
+        )
+        await conn.execute(
+            text(
+                "UPDATE foods SET serving_size_g = NULL "
+                "WHERE serving_label IS NULL AND serving_size_g = 100.0;"
             )
         )
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
@@ -203,6 +270,7 @@ async def lifespan(_: FastAPI):
         )
     await _backfill_target_history()
     await _backfill_weight_trends_and_goal_starts()
+    await _normalize_cached_food_servings()
     yield
     await engine.dispose()
 

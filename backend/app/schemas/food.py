@@ -14,7 +14,7 @@ class FoodBase(BaseModel):
     brand: str | None = Field(default=None, max_length=255)
     stores: str | None = Field(default=None, max_length=255)
     external_id: str | None = Field(default=None, max_length=128)
-    serving_size_g: float = Field(default=100.0, gt=0.0)
+    serving_size_g: float | None = Field(default=None, gt=0.0, le=5000.0)
     serving_label: str | None = Field(default=None, max_length=100)
     kcal_per_100g: float = Field(..., ge=0.0)
     protein_per_100g: float = Field(..., ge=0.0)
@@ -34,7 +34,7 @@ class FoodUpdate(BaseModel):
     brand: str | None = Field(default=None, max_length=255)
     stores: str | None = Field(default=None, max_length=255)
     external_id: str | None = Field(default=None, max_length=128)
-    serving_size_g: float | None = Field(default=None, gt=0.0)
+    serving_size_g: float | None = Field(default=None, gt=0.0, le=5000.0)
     serving_label: str | None = Field(default=None, max_length=100)
     kcal_per_100g: float | None = Field(default=None, ge=0.0)
     protein_per_100g: float | None = Field(default=None, ge=0.0)
@@ -49,13 +49,20 @@ class FoodCustomizeRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=255)
     stores: str | None = Field(default=None, max_length=255)
-    serving_size_g: float | None = Field(default=None, gt=0.0)
+    serving_size_g: float | None = Field(default=None, gt=0.0, le=5000.0)
     serving_label: str | None = Field(default=None, max_length=100)
     kcal_per_100g: float | None = Field(default=None, ge=0.0)
     protein_per_100g: float | None = Field(default=None, ge=0.0)
     fat_per_100g: float | None = Field(default=None, ge=0.0)
     carbs_per_100g: float | None = Field(default=None, ge=0.0)
     fiber_per_100g: float | None = Field(default=None, ge=0.0)
+
+
+class FoodServingUpdate(BaseModel):
+    """Payload to set, update, or clear a food's default portion."""
+
+    serving_size_g: float | None = Field(default=None, gt=0.0, le=5000.0)
+    serving_label: str | None = Field(default=None, max_length=100)
 
 
 class FoodResponse(FoodBase):
@@ -89,7 +96,7 @@ class FoodSuggestionItem(BaseModel):
     name: str
     brand: str | None = None
     stores: str | None = None
-    serving_size_g: float
+    serving_size_g: float | None = None
     serving_label: str | None = None
     kcal_per_100g: float
     protein_per_100g: float
@@ -131,7 +138,7 @@ class GroupedFoodItem(BaseModel):
     name: str
     brand: str | None = None
     stores: str | None = None
-    serving_size_g: float = 100.0
+    serving_size_g: float | None = None
     serving_label: str | None = None
     kcal_per_100g: float
     protein_per_100g: float

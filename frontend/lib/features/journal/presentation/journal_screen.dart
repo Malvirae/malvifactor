@@ -534,6 +534,10 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     final isRecipe = item.recipeId != null;
 
     var currentQtyG = item.quantityG;
+    double? currentServingG =
+        isRecipe ? item.recipeServingWeightG : item.servingSizeG;
+    String? currentServingLabel = isRecipe ? null : item.servingLabel;
+    var servingUpdated = false;
     final nameCtrl = TextEditingController(text: item.displayName);
 
     final scale100 =
@@ -674,10 +678,31 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                     const SizedBox(height: 14),
                     PortionAwareQuantitySection(
                       initialQuantityG: item.quantityG,
-                      servingWeightG: item.recipeServingWeightG,
+                      servingWeightG: currentServingG,
+                      servingLabel: currentServingLabel,
                       totalWeightG: item.recipeTotalWeightG,
                       servingsCount: item.recipeServings,
+                      isRecipe: isRecipe,
                       autofocus: false,
+                      onSaveServing:
+                          (!isRecipe && !isFreeEntry && item.foodId != null)
+                              ? (sizeG, label) async {
+                                  final updatedFood = await ref
+                                      .read(foodRepositoryProvider)
+                                      .updateFoodServing(
+                                        foodId: item.foodId!,
+                                        servingSizeG: sizeG,
+                                        servingLabel: label,
+                                      );
+                                  setModalState(() {
+                                    currentServingG = updatedFood.servingSizeG;
+                                    currentServingLabel =
+                                        updatedFood.servingLabel;
+                                  });
+                                  servingUpdated = true;
+                                  return true;
+                                }
+                              : null,
                       onQuantityChanged: (g) =>
                           setModalState(() => currentQtyG = g),
                       trailingBesideInput: InkWell(
@@ -860,7 +885,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       },
     );
 
-    if (updated == true) {
+    if (updated == true || servingUpdated) {
       ref.invalidate(journalDayByDateProvider(item.loggedDate));
       ref.invalidate(
         journalWeekLoggedDaysProvider(
@@ -1812,7 +1837,7 @@ class _HourlyTimelineList extends StatelessWidget {
                         );
                         final quantityText = item.recipeServingWeightG != null
                             ? '· ${formatRecipeUnitSubtitle(item.quantityG, item.recipeServingWeightG)}'
-                            : '· ${formatGramsText(item.quantityG)}';
+                            : '· ${formatFoodQuantityDisplay(item.quantityG, item.servingSizeG, item.servingLabel, compact: true)}';
 
                         return Padding(
                           padding: const EdgeInsets.only(

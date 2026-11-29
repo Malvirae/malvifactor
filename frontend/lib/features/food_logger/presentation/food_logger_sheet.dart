@@ -366,6 +366,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       await _openQuantitySheet(
         food: reviewed,
         initialQuantityG: reviewed.defaultQuantityG,
+        defaultToPortions: reviewed.hasServing,
       );
     }
   }
@@ -374,6 +375,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
     FoodModel? food,
     RecipeSummaryModel? recipe,
     double? initialQuantityG,
+    bool defaultToPortions = false,
   }) async {
     final basketHour = ref.read(foodBasketProvider).targetHour;
     final outcome = await showModalBottomSheet<QuantitySheetOutcome>(
@@ -387,6 +389,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
         targetDate: widget.targetDate,
         initialTime: TimeOfDay(hour: basketHour, minute: 0),
         initialQuantityG: initialQuantityG,
+        defaultToPortions: defaultToPortions,
         food: food,
         recipe: recipe,
       ),
@@ -401,6 +404,8 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   Future<void> _openCreateCustomFoodDialog() async {
     final nameCtrl = TextEditingController();
     final brandCtrl = TextEditingController();
+    final servingSizeCtrl = TextEditingController();
+    final servingLabelCtrl = TextEditingController();
     final kcalCtrl = TextEditingController();
     final pCtrl = TextEditingController(text: '0');
     final fCtrl = TextEditingController(text: '0');
@@ -463,6 +468,34 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: servingSizeCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Portion (g)',
+                        hintText: 'optionnel',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      controller: servingLabelCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nom portion',
+                        hintText: 'galette, pot...',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -474,10 +507,22 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
           ElevatedButton(
             onPressed: () async {
               if (nameCtrl.text.trim().isEmpty) return;
+              final parsedServing = double.tryParse(
+                servingSizeCtrl.text.trim().replaceAll(',', '.'),
+              );
+              final validServing = (parsedServing != null &&
+                      parsedServing > 0 &&
+                      parsedServing <= 5000)
+                  ? parsedServing
+                  : null;
               final food =
                   await ref.read(foodRepositoryProvider).createCustomFood(
                         name: nameCtrl.text.trim(),
                         brand: brandCtrl.text.trim(),
+                        servingSizeG: validServing,
+                        servingLabel: validServing != null
+                            ? servingLabelCtrl.text.trim()
+                            : null,
                         kcalPer100g: double.tryParse(
                               kcalCtrl.text.replaceAll(',', '.'),
                             ) ??
@@ -504,13 +549,18 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
     );
 
     if (created != null && mounted) {
-      await _openQuantitySheet(food: created);
+      await _openQuantitySheet(
+        food: created,
+        defaultToPortions: created.hasServing,
+      );
     }
   }
 
   Future<void> _editBasketItemQuantity(BasketItem item) async {
     if (item.isQuickAdd) return;
     double draftQtyG = item.quantityG;
+    double? currentServingG = item.effectiveServingWeightG;
+    String? currentServingLabel = item.servingLabel;
 
     final newQty = await showModalBottomSheet<double>(
       context: context,
@@ -575,10 +625,36 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                 const SizedBox(height: 14),
                 PortionAwareQuantitySection(
                   initialQuantityG: item.quantityG,
-                  servingWeightG: item.recipeServingWeightG,
+                  servingWeightG: currentServingG,
+                  servingLabel: item.isRecipe ? null : currentServingLabel,
                   totalWeightG: item.recipeTotalWeightG,
                   servingsCount: item.recipeServings,
+                  isRecipe: item.isRecipe,
                   autofocus: true,
+                  onSaveServing: (!item.isRecipe && item.foodId != null)
+                      ? (sizeG, label) async {
+                          final updated = await ref
+                              .read(foodRepositoryProvider)
+                              .updateFoodServing(
+                                foodId: item.foodId!,
+                                servingSizeG: sizeG,
+                                servingLabel: label,
+                              );
+                          setModalState(() {
+                            currentServingG = updated.servingSizeG;
+                            currentServingLabel = updated.servingLabel;
+                          });
+                          ref
+                              .read(foodBasketProvider.notifier)
+                              .updateFoodServingInBasket(
+                                item.foodId!,
+                                servingSizeG: updated.servingSizeG,
+                                servingLabel: updated.servingLabel,
+                              );
+                          ref.invalidate(foodSuggestionsProvider);
+                          return true;
+                        }
+                      : null,
                   onQuantityChanged: (g) => setModalState(() => draftQtyG = g),
                 ),
                 const SizedBox(height: 16),
@@ -1161,7 +1237,14 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
           ? 'Ajout libre'
           : (item.isRecipe && item.servingWeightG != null
               ? formatRecipeUnitSubtitle(qty, item.servingWeightG)
-              : null),
+              : (item.hasServing
+                  ? formatFoodQuantityDisplay(
+                      qty,
+                      item.servingSizeG,
+                      item.servingLabel,
+                      compact: true,
+                    )
+                  : null)),
       kcal: item.previewKcal,
       proteinG: item.previewProteinG,
       fatG: item.previewFatG,
@@ -1209,6 +1292,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
           await _openQuantitySheet(
             food: item.toFoodModel(),
             initialQuantityG: qty,
+            defaultToPortions: item.lastQuantityG == null && item.hasServing,
           );
         }
       },
@@ -1421,7 +1505,14 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
               : (item.isRecipe && item.servingWeightG != null
                   ? formatRecipeUnitSubtitle(
                       item.lastQuantityG, item.servingWeightG)
-                  : null),
+                  : ((item.servingSizeG != null && item.servingSizeG! > 0)
+                      ? formatFoodQuantityDisplay(
+                          item.lastQuantityG,
+                          item.servingSizeG,
+                          item.servingLabel,
+                          compact: true,
+                        )
+                      : null)),
           kcal: item.previewKcal,
           proteinG: item.previewProteinG,
           fatG: item.previewFatG,
@@ -1842,13 +1933,15 @@ class _BasketDrawer extends StatelessWidget {
                   final item = basket.items[idx];
                   final qtyStr = item.isQuickAdd
                       ? 'Ajout libre'
-                      : (item.itemType == 'recipe' &&
-                              item.recipeServingWeightG != null
+                      : (item.isRecipe && item.recipeServingWeightG != null
                           ? formatRecipeUnitSubtitle(
                               item.quantityG, item.recipeServingWeightG)
-                          : (item.quantityG % 1 == 0
-                              ? '${item.quantityG.round()} g'
-                              : '${item.quantityG.toStringAsFixed(1)} g'));
+                          : formatFoodQuantityDisplay(
+                              item.quantityG,
+                              item.servingSizeG,
+                              item.servingLabel,
+                              compact: true,
+                            ));
                   return Dismissible(
                     key: ValueKey(item.localId),
                     direction: DismissDirection.endToStart,

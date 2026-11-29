@@ -20,6 +20,7 @@ class QuantityBottomSheet extends ConsumerStatefulWidget {
     required this.targetDate,
     this.initialTime,
     this.initialQuantityG,
+    this.defaultToPortions = false,
     this.food,
     this.recipe,
   }) : assert(food != null || recipe != null);
@@ -27,6 +28,7 @@ class QuantityBottomSheet extends ConsumerStatefulWidget {
   final DateTime targetDate;
   final TimeOfDay? initialTime;
   final double? initialQuantityG;
+  final bool defaultToPortions;
   final FoodModel? food;
   final RecipeSummaryModel? recipe;
 
@@ -37,28 +39,28 @@ class QuantityBottomSheet extends ConsumerStatefulWidget {
 
 class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
   late TimeOfDay _selectedTime;
+  FoodModel? _food;
   double _quantityG = 100.0;
   bool _isSubmitting = false;
 
   @override
   void initState() {
     super.initState();
+    _food = widget.food;
     final initialQty = widget.initialQuantityG ??
         widget.recipe?.resolvedServingWeightG ??
-        widget.food?.defaultQuantityG ??
+        _food?.defaultQuantityG ??
         100.0;
     _quantityG = initialQty > 0 ? initialQty : 100.0;
     _selectedTime = widget.initialTime ?? TimeOfDay.now();
   }
 
-  String get _title => widget.food?.name ?? widget.recipe!.name;
+  String get _title => _food?.name ?? widget.recipe!.name;
   String? get _subtitle {
-    if (widget.food != null) {
+    if (_food != null) {
       final parts = <String>[
-        if (widget.food!.brand != null && widget.food!.brand!.isNotEmpty)
-          widget.food!.brand!,
-        if (widget.food!.stores != null && widget.food!.stores!.isNotEmpty)
-          widget.food!.stores!,
+        if (_food!.brand != null && _food!.brand!.isNotEmpty) _food!.brand!,
+        if (_food!.stores != null && _food!.stores!.isNotEmpty) _food!.stores!,
       ];
       return parts.isEmpty ? null : parts.join(' · ');
     }
@@ -71,15 +73,38 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
     return 'Recette partagée';
   }
 
-  double get _kcal100 =>
-      widget.food?.kcalPer100g ?? widget.recipe!.kcalPer100g;
+  double get _kcal100 => _food?.kcalPer100g ?? widget.recipe!.kcalPer100g;
   double get _protein100 =>
-      widget.food?.proteinPer100g ?? widget.recipe!.proteinPer100g;
-  double get _fat100 => widget.food?.fatPer100g ?? widget.recipe!.fatPer100g;
-  double get _carbs100 =>
-      widget.food?.carbsPer100g ?? widget.recipe!.carbsPer100g;
+      _food?.proteinPer100g ?? widget.recipe!.proteinPer100g;
+  double get _fat100 => _food?.fatPer100g ?? widget.recipe!.fatPer100g;
+  double get _carbs100 => _food?.carbsPer100g ?? widget.recipe!.carbsPer100g;
 
-  String get _sourceTag => widget.food?.source ?? 'recipe';
+  String get _sourceTag => _food?.source ?? 'recipe';
+
+  Future<bool> _saveFoodServing(double? sizeG, String? label) async {
+    final food = _food;
+    if (food == null || food.isRecipe) return false;
+    final updated = await ref.read(foodRepositoryProvider).updateFoodServing(
+          foodId: food.id,
+          servingSizeG: sizeG,
+          servingLabel: label,
+        );
+    if (!mounted) return true;
+    setState(() {
+      _food = food.copyWithServing(
+        servingSizeG: updated.servingSizeG,
+        servingLabel: updated.servingLabel,
+      );
+    });
+    ref.read(foodBasketProvider.notifier).updateFoodServingInBasket(
+          food.id,
+          servingSizeG: updated.servingSizeG,
+          servingLabel: updated.servingLabel,
+        );
+    ref.invalidate(foodSuggestionsProvider);
+    ref.invalidate(customFoodsProvider);
+    return true;
+  }
 
   Future<void> _pickTime() async {
     final picked = await showTimePicker(
@@ -97,8 +122,8 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
     if (_selectedTime.hour != ref.read(foodBasketProvider).targetHour) {
       notifier.setTargetHour(_selectedTime.hour);
     }
-    if (widget.food != null) {
-      notifier.addFood(widget.food!, quantityG: _quantityG);
+    if (_food != null) {
+      notifier.addFood(_food!, quantityG: _quantityG);
     } else if (widget.recipe != null) {
       notifier.addRecipe(widget.recipe!, quantityG: _quantityG);
     }
@@ -110,11 +135,11 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
     setState(() => _isSubmitting = true);
     try {
       final repo = ref.read(foodRepositoryProvider);
-      if (widget.food != null) {
+      if (_food != null) {
         await repo.logFood(
           loggedDate: widget.targetDate,
           loggedTime: _selectedTime,
-          foodId: widget.food!.id,
+          foodId: _food!.id,
           quantityG: _quantityG,
         );
       } else {
@@ -250,12 +275,18 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
           const SizedBox(height: 14),
           PortionAwareQuantitySection(
             initialQuantityG: _quantityG,
-            servingWeightG:
-                widget.recipe?.resolvedServingWeightG ?? widget.food?.servingWeightG,
-            totalWeightG: widget.recipe?.totalWeightG ?? widget.food?.totalWeightG,
-            servingsCount: widget.recipe?.servingsCount ?? widget.food?.servings,
+            servingWeightG: widget.recipe?.resolvedServingWeightG ??
+                _food?.effectiveServingWeightG,
+            servingLabel: widget.recipe != null ? null : _food?.servingLabel,
+            totalWeightG: widget.recipe?.totalWeightG ?? _food?.totalWeightG,
+            servingsCount: widget.recipe?.servingsCount ?? _food?.servings,
+            isRecipe: widget.recipe != null || (_food?.isRecipe ?? false),
+            defaultToPortions: widget.defaultToPortions,
             showGramQuickChips: true,
             autofocus: true,
+            onSaveServing: (_food != null && !_food!.isRecipe)
+                ? _saveFoodServing
+                : null,
             onQuantityChanged: (grams) => setState(() => _quantityG = grams),
             trailingBesideInput: InkWell(
               onTap: _pickTime,

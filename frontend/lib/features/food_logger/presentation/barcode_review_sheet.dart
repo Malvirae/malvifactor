@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
+import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 
 class BarcodeReviewSheet extends ConsumerStatefulWidget {
   const BarcodeReviewSheet({
@@ -21,6 +22,8 @@ class BarcodeReviewSheet extends ConsumerStatefulWidget {
 class _BarcodeReviewSheetState extends ConsumerState<BarcodeReviewSheet> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _brandCtrl;
+  late final TextEditingController _servingSizeCtrl;
+  late final TextEditingController _servingLabelCtrl;
   late final TextEditingController _kcalCtrl;
   late final TextEditingController _proteinCtrl;
   late final TextEditingController _fatCtrl;
@@ -36,6 +39,14 @@ class _BarcodeReviewSheetState extends ConsumerState<BarcodeReviewSheet> {
     final f = widget.food;
     _nameCtrl = TextEditingController(text: f.name);
     _brandCtrl = TextEditingController(text: f.brand ?? '');
+    _servingSizeCtrl = TextEditingController(
+      text: f.hasServing ? _fmt(f.servingSizeG!) : '',
+    );
+    _servingLabelCtrl = TextEditingController(
+      text: (f.servingLabel != null && f.servingLabel!.trim().isNotEmpty)
+          ? f.servingLabel!.trim()
+          : '',
+    );
     _kcalCtrl = TextEditingController(text: _fmt(f.kcalPer100g));
     _proteinCtrl = TextEditingController(text: _fmt(f.proteinPer100g));
     _fatCtrl = TextEditingController(text: _fmt(f.fatPer100g));
@@ -49,6 +60,8 @@ class _BarcodeReviewSheetState extends ConsumerState<BarcodeReviewSheet> {
   void dispose() {
     _nameCtrl.dispose();
     _brandCtrl.dispose();
+    _servingSizeCtrl.dispose();
+    _servingLabelCtrl.dispose();
     _kcalCtrl.dispose();
     _proteinCtrl.dispose();
     _fatCtrl.dispose();
@@ -61,15 +74,29 @@ class _BarcodeReviewSheetState extends ConsumerState<BarcodeReviewSheet> {
     return double.tryParse(c.text.trim().replaceAll(',', '.')) ?? fallback;
   }
 
+  double? _parseOptionalPositive(TextEditingController c) {
+    final raw = c.text.trim().replaceAll(',', '.');
+    if (raw.isEmpty) return null;
+    final parsed = double.tryParse(raw);
+    if (parsed == null || parsed <= 0 || parsed > 5000) return null;
+    return parsed;
+  }
+
   Future<void> _saveCorrection() async {
     if (_nameCtrl.text.trim().isEmpty) return;
     setState(() => _isSaving = true);
     try {
       final f = widget.food;
+      final parsedServing = _parseOptionalPositive(_servingSizeCtrl);
       final updated = await ref.read(foodRepositoryProvider).customizeFood(
             foodId: f.id,
             name: _nameCtrl.text.trim(),
             brand: _brandCtrl.text.trim(),
+            servingSizeG: parsedServing,
+            servingLabel: parsedServing != null
+                ? _servingLabelCtrl.text.trim()
+                : null,
+            updateServing: true,
             kcalPer100g: _parse(_kcalCtrl, f.kcalPer100g),
             proteinPer100g: _parse(_proteinCtrl, f.proteinPer100g),
             fatPer100g: _parse(_fatCtrl, f.fatPer100g),
@@ -214,6 +241,17 @@ class _BarcodeReviewSheetState extends ConsumerState<BarcodeReviewSheet> {
                       value: '${_fmt(f.fiberPer100g)} g',
                       color: AppColors.textSecondary,
                     ),
+                    if (f.hasServing) ...[
+                      const Divider(height: 18),
+                      _MacroLine(
+                        label: 'Portion détectée',
+                        value: formatSingleServingReference(
+                          f.servingSizeG!,
+                          f.servingLabel,
+                        ),
+                        color: const Color(0xFF22D3EE),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -287,6 +325,34 @@ class _BarcodeReviewSheetState extends ConsumerState<BarcodeReviewSheet> {
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(labelText: 'Glu (g)'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: _servingSizeCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Portion (g)',
+                        hintText: 'optionnel',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      controller: _servingLabelCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nom portion',
+                        hintText: 'galette, pot, tranche...',
+                      ),
                     ),
                   ),
                 ],

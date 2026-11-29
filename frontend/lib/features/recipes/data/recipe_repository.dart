@@ -120,6 +120,8 @@ class RecipeIngredientDetailModel {
     this.stores,
     this.source = 'ciqual',
     this.category,
+    this.servingSizeG,
+    this.servingLabel,
     required this.kcalPer100g,
     required this.proteinPer100g,
     required this.fatPer100g,
@@ -139,6 +141,8 @@ class RecipeIngredientDetailModel {
   final String? stores;
   final String source;
   final String? category;
+  final double? servingSizeG;
+  final String? servingLabel;
   final double kcalPer100g;
   final double proteinPer100g;
   final double fatPer100g;
@@ -170,6 +174,8 @@ class RecipeIngredientDetailModel {
       stores: json['stores'] as String?,
       source: (json['source'] as String?) ?? 'ciqual',
       category: json['category'] as String?,
+      servingSizeG: (json['serving_size_g'] as num?)?.toDouble(),
+      servingLabel: json['serving_label'] as String?,
       kcalPer100g:
           (json['kcal_per_100g'] as num?)?.toDouble() ?? (kcal * invFactor),
       proteinPer100g:

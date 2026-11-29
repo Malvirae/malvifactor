@@ -45,6 +45,8 @@ class FoodLogItemModel {
     required this.proteinG,
     required this.fatG,
     required this.carbsG,
+    this.servingSizeG,
+    this.servingLabel,
     this.recipeServings,
     this.recipeTotalWeightG,
     this.recipeServingWeightG,
@@ -66,6 +68,8 @@ class FoodLogItemModel {
   final double proteinG;
   final double fatG;
   final double carbsG;
+  final double? servingSizeG;
+  final String? servingLabel;
   final double? recipeServings;
   final double? recipeTotalWeightG;
   final double? recipeServingWeightG;
@@ -95,6 +99,8 @@ class FoodLogItemModel {
       proteinG: (json['protein_g'] as num).toDouble(),
       fatG: (json['fat_g'] as num).toDouble(),
       carbsG: (json['carbs_g'] as num).toDouble(),
+      servingSizeG: (json['serving_size_g'] as num?)?.toDouble(),
+      servingLabel: json['serving_label'] as String?,
       recipeServings: (json['recipe_servings'] as num?)?.toDouble(),
       recipeTotalWeightG: (json['recipe_total_weight_g'] as num?)?.toDouble(),
       recipeServingWeightG:

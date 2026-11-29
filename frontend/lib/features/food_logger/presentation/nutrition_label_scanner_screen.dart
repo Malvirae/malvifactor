@@ -31,6 +31,8 @@ class _NutritionLabelScannerScreenState
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _brandCtrl = TextEditingController();
+  final _servingSizeCtrl = TextEditingController();
+  final _servingLabelCtrl = TextEditingController();
   final _kcalCtrl = TextEditingController();
   final _proteinCtrl = TextEditingController(text: '0');
   final _fatCtrl = TextEditingController(text: '0');
@@ -56,6 +58,8 @@ class _NutritionLabelScannerScreenState
   void dispose() {
     _nameCtrl.dispose();
     _brandCtrl.dispose();
+    _servingSizeCtrl.dispose();
+    _servingLabelCtrl.dispose();
     _kcalCtrl.dispose();
     _proteinCtrl.dispose();
     _fatCtrl.dispose();
@@ -133,10 +137,22 @@ class _NutritionLabelScannerScreenState
     if (!_formKey.currentState!.validate()) return;
     setState(() => _isSaving = true);
     try {
+      final rawServing = _servingSizeCtrl.text.trim().replaceAll(',', '.');
+      final parsedServing =
+          rawServing.isEmpty ? null : double.tryParse(rawServing);
+      final validServing = (parsedServing != null &&
+              parsedServing > 0 &&
+              parsedServing <= 5000)
+          ? parsedServing
+          : null;
       final food = await ref.read(foodRepositoryProvider).createCustomFood(
             name: _nameCtrl.text.trim(),
             brand: _brandCtrl.text.trim(),
             externalId: widget.barcode,
+            servingSizeG: validServing,
+            servingLabel: validServing != null
+                ? _servingLabelCtrl.text.trim()
+                : null,
             kcalPer100g: _parse(_kcalCtrl),
             proteinPer100g: _parse(_proteinCtrl),
             fatPer100g: _parse(_fatCtrl),
@@ -353,6 +369,43 @@ class _NutritionLabelScannerScreenState
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     decoration: const InputDecoration(labelText: 'Glucides (g)'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Portion par défaut (optionnel)',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: TextFormField(
+                    controller: _servingSizeCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Portion (g)',
+                      hintText: 'ex. 30',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 3,
+                  child: TextFormField(
+                    controller: _servingLabelCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nom portion',
+                      hintText: 'galette, pot, tranche...',
+                    ),
                   ),
                 ),
               ],

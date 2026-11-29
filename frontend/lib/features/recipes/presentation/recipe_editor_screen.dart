@@ -17,7 +17,7 @@ import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
 class _DraftIngredient {
   _DraftIngredient({required this.food, required this.quantityG});
 
-  final FoodModel food;
+  FoodModel food;
   double quantityG;
 }
 
@@ -82,7 +82,8 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
               name: ing.foodName,
               brand: ing.resolvedBrand,
               stores: ing.stores,
-              servingSizeG: 100,
+              servingSizeG: ing.servingSizeG,
+              servingLabel: ing.servingLabel,
               kcalPer100g: ing.kcalPer100g,
               proteinPer100g: ing.proteinPer100g,
               fatPer100g: ing.fatPer100g,
@@ -137,7 +138,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
 
   Future<void> _editIngredientQuantityModal(int index) async {
     final current = _ingredients[index];
-    final updatedQty = await showModalBottomSheet<double>(
+    final updated = await showModalBottomSheet<_DraftIngredient>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -148,9 +149,10 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       ),
       builder: (_) => _IngredientQuantityEditSheet(ingredient: current),
     );
-    if (updatedQty != null && updatedQty > 0 && mounted) {
+    if (updated != null && updated.quantityG > 0 && mounted) {
       setState(() {
-        _ingredients[index].quantityG = updatedQty;
+        _ingredients[index].food = updated.food;
+        _ingredients[index].quantityG = updated.quantityG;
       });
     }
   }
@@ -655,8 +657,6 @@ class _IngredientPickerSheet extends ConsumerStatefulWidget {
 class _IngredientPickerSheetState
     extends ConsumerState<_IngredientPickerSheet> {
   final _searchController = TextEditingController();
-  final _qtyController = TextEditingController(text: '100');
-  final _qtyFocusNode = FocusNode();
   Timer? _localDebounce;
   Timer? _offDebounce;
   int _searchSeq = 0;
@@ -668,31 +668,13 @@ class _IngredientPickerSheetState
   bool _loadingLocal = false;
   bool _loadingOff = false;
   FoodModel? _selectedFood;
-
-  @override
-  void initState() {
-    super.initState();
-    _qtyFocusNode.addListener(() {
-      if (_qtyFocusNode.hasFocus && _qtyController.text.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_qtyFocusNode.hasFocus && _qtyController.text.isNotEmpty) {
-            _qtyController.selection = TextSelection(
-              baseOffset: 0,
-              extentOffset: _qtyController.text.length,
-            );
-          }
-        });
-      }
-    });
-  }
+  double _draftQtyG = 100.0;
 
   @override
   void dispose() {
     _localDebounce?.cancel();
     _offDebounce?.cancel();
     _searchController.dispose();
-    _qtyController.dispose();
-    _qtyFocusNode.dispose();
     super.dispose();
   }
 
@@ -769,26 +751,10 @@ class _IngredientPickerSheetState
   }
 
   void _selectFood(FoodModel food) {
-    final defaultQty =
-        (food.lastQuantityG != null && food.lastQuantityG! > 0)
-            ? food.lastQuantityG!
-            : 100.0;
-    final formatted = defaultQty % 1 == 0
-        ? defaultQty.round().toString()
-        : defaultQty.toStringAsFixed(1);
+    final defaultQty = food.defaultQuantityG;
     setState(() {
       _selectedFood = food;
-      _qtyController.text = formatted;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _qtyFocusNode.requestFocus();
-      if (_qtyController.text.isNotEmpty) {
-        _qtyController.selection = TextSelection(
-          baseOffset: 0,
-          extentOffset: _qtyController.text.length,
-        );
-      }
+      _draftQtyG = defaultQty > 0 ? defaultQty : 100.0;
     });
   }
 
@@ -1091,8 +1057,7 @@ class _IngredientPickerSheetState
   }
 
   Widget _buildQuantityView(FoodModel food) {
-    final qty =
-        double.tryParse(_qtyController.text.trim().replaceAll(',', '.')) ?? 0.0;
+    final qty = _draftQtyG;
     final factor = qty > 0 ? qty / 100.0 : 0.0;
     final previewKcal = food.kcalPer100g * factor;
     final previewP = food.proteinPer100g * factor;
@@ -1107,135 +1072,149 @@ class _IngredientPickerSheetState
     );
 
     void submitAdd() {
-      if (qty <= 0) return;
+      if (_draftQtyG <= 0 || _selectedFood == null) return;
       Navigator.of(context).pop(
-        _DraftIngredient(food: food, quantityG: qty),
+        _DraftIngredient(food: _selectedFood!, quantityG: _draftQtyG),
       );
     }
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Center(
-          child: Container(
-            width: 38,
-            height: 4,
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(
-              color: AppColors.border,
-              borderRadius: BorderRadius.circular(2),
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 38,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: AppColors.border,
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
           ),
-        ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            IconButton(
-              icon: const Icon(LucideIcons.arrowLeft, size: 20),
-              tooltip: 'Retour aux résultats',
-              onPressed: () => setState(() => _selectedFood = null),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          food.name,
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              IconButton(
+                icon: const Icon(LucideIcons.arrowLeft, size: 20),
+                tooltip: 'Retour aux résultats',
+                onPressed: () => setState(() => _selectedFood = null),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            food.name,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      FoodSourceBadge(source: food.source),
-                    ],
-                  ),
-                  if (metaSubtitle != null) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      metaSubtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: Color(0xFF94A3B8),
-                      ),
+                        const SizedBox(width: 8),
+                        FoodSourceBadge(source: food.source),
+                      ],
                     ),
+                    if (metaSubtitle != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        metaSubtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _qtyController,
-          focusNode: _qtyFocusNode,
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          style: AppTheme.numericStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-          ),
-          decoration: const InputDecoration(
-            labelText: 'Quantité (g)',
-            suffixText: 'g',
-          ),
-          onChanged: (_) => setState(() {}),
-          onSubmitted: (_) => submitAdd(),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceElevated,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _MacroPreviewChip(
-                label: 'Calories',
-                value: '${previewKcal.round()}',
-                unit: 'kcal',
-                color: AppColors.calories,
-              ),
-              _MacroPreviewChip(
-                label: 'Protéines',
-                value: '${previewP.round()}',
-                unit: 'g',
-                color: AppColors.protein,
-              ),
-              _MacroPreviewChip(
-                label: 'Lipides',
-                value: '${previewF.round()}',
-                unit: 'g',
-                color: AppColors.fat,
-              ),
-              _MacroPreviewChip(
-                label: 'Glucides',
-                value: '${previewC.round()}',
-                unit: 'g',
-                color: AppColors.carbs,
+                ),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 16),
-        ElevatedButton(
-          onPressed: qty > 0 ? submitAdd : null,
-          child: const Text('Ajouter l’ingrédient'),
-        ),
-      ],
+          const SizedBox(height: 14),
+          PortionAwareQuantitySection(
+            key: ValueKey<String>(food.id),
+            initialQuantityG: _draftQtyG,
+            servingWeightG: food.servingSizeG,
+            servingLabel: food.servingLabel,
+            defaultToPortions: food.lastQuantityG == null && food.hasServing,
+            showGramQuickChips: true,
+            autofocus: true,
+            onSaveServing: (sizeG, label) async {
+              final updated = await ref
+                  .read(foodRepositoryProvider)
+                  .updateFoodServing(
+                    foodId: food.id,
+                    servingSizeG: sizeG,
+                    servingLabel: label,
+                  );
+              if (!mounted) return true;
+              setState(() {
+                _selectedFood = food.copyWithServing(
+                  servingSizeG: updated.servingSizeG,
+                  servingLabel: updated.servingLabel,
+                );
+              });
+              ref.invalidate(foodSuggestionsProvider);
+              return true;
+            },
+            onQuantityChanged: (g) => setState(() => _draftQtyG = g),
+            onSubmitted: submitAdd,
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _MacroPreviewChip(
+                  label: 'Calories',
+                  value: '${previewKcal.round()}',
+                  unit: 'kcal',
+                  color: AppColors.calories,
+                ),
+                _MacroPreviewChip(
+                  label: 'Protéines',
+                  value: '${previewP.round()}',
+                  unit: 'g',
+                  color: AppColors.protein,
+                ),
+                _MacroPreviewChip(
+                  label: 'Lipides',
+                  value: '${previewF.round()}',
+                  unit: 'g',
+                  color: AppColors.fat,
+                ),
+                _MacroPreviewChip(
+                  label: 'Glucides',
+                  value: '${previewC.round()}',
+                  unit: 'g',
+                  color: AppColors.carbs,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton(
+            onPressed: qty > 0 ? submitAdd : null,
+            child: const Text('Ajouter l’ingrédient'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1314,7 +1293,8 @@ class _CompactIngredientRow extends StatelessWidget {
                       proteinG: food.proteinPer100g * factor,
                       fatG: food.fatPer100g * factor,
                       carbsG: food.carbsPer100g * factor,
-                      suffix: ' · ${formatGramsText(ingredient.quantityG)}',
+                      suffix:
+                          ' · ${formatFoodQuantityDisplay(ingredient.quantityG, food.servingSizeG, food.servingLabel, compact: true)}',
                       fontSize: 11.5,
                       macroDecimals: 0,
                     ),
@@ -1355,63 +1335,32 @@ class _CompactIngredientRow extends StatelessWidget {
   }
 }
 
-class _IngredientQuantityEditSheet extends StatefulWidget {
+class _IngredientQuantityEditSheet extends ConsumerStatefulWidget {
   const _IngredientQuantityEditSheet({required this.ingredient});
 
   final _DraftIngredient ingredient;
 
   @override
-  State<_IngredientQuantityEditSheet> createState() =>
+  ConsumerState<_IngredientQuantityEditSheet> createState() =>
       _IngredientQuantityEditSheetState();
 }
 
 class _IngredientQuantityEditSheetState
-    extends State<_IngredientQuantityEditSheet> {
-  late final TextEditingController _qtyController;
-  final FocusNode _qtyFocusNode = FocusNode();
+    extends ConsumerState<_IngredientQuantityEditSheet> {
+  late FoodModel _food;
+  late double _draftQtyG;
 
   @override
   void initState() {
     super.initState();
-    final initialQty = widget.ingredient.quantityG;
-    final formatted = initialQty % 1 == 0
-        ? initialQty.round().toString()
-        : initialQty.toStringAsFixed(1);
-    _qtyController = TextEditingController(text: formatted);
-
-    void selectAll() {
-      if (!mounted || _qtyController.text.isEmpty) return;
-      _qtyController.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: _qtyController.text.length,
-      );
-    }
-
-    _qtyFocusNode.addListener(() {
-      if (_qtyFocusNode.hasFocus) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => selectAll());
-      }
-    });
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _qtyFocusNode.requestFocus();
-      selectAll();
-    });
-  }
-
-  @override
-  void dispose() {
-    _qtyController.dispose();
-    _qtyFocusNode.dispose();
-    super.dispose();
+    _food = widget.ingredient.food;
+    _draftQtyG = widget.ingredient.quantityG;
   }
 
   @override
   Widget build(BuildContext context) {
-    final food = widget.ingredient.food;
-    final qty =
-        double.tryParse(_qtyController.text.trim().replaceAll(',', '.')) ?? 0.0;
+    final food = _food;
+    final qty = _draftQtyG;
     final factor = qty > 0 ? qty / 100.0 : 0.0;
     final previewKcal = food.kcalPer100g * factor;
     final previewP = food.proteinPer100g * factor;
@@ -1427,7 +1376,7 @@ class _IngredientQuantityEditSheetState
 
     void submit() {
       if (qty <= 0) return;
-      Navigator.of(context).pop(qty);
+      Navigator.of(context).pop(_DraftIngredient(food: _food, quantityG: qty));
     }
 
     return SafeArea(
@@ -1439,134 +1388,146 @@ class _IngredientQuantityEditSheetState
           16,
           MediaQuery.of(context).viewInsets.bottom + 16,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: AppColors.border,
-                  borderRadius: BorderRadius.circular(2),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-            ),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FoodCategoryAvatar(
-                  name: food.name,
-                  source: food.source,
-                  category: food.category,
-                  size: 36,
-                  borderRadius: 10,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              food.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textPrimary,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FoodCategoryAvatar(
+                    name: food.name,
+                    source: food.source,
+                    category: food.category,
+                    size: 36,
+                    borderRadius: 10,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                food.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          FoodSourceBadge(source: food.source),
-                        ],
-                      ),
-                      if (metaSubtitle != null) ...[
-                        const SizedBox(height: 2.5),
-                        Text(
-                          metaSubtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: Color(0xFF94A3B8),
-                          ),
+                            const SizedBox(width: 8),
+                            FoodSourceBadge(source: food.source),
+                          ],
                         ),
+                        if (metaSubtitle != null) ...[
+                          const SizedBox(height: 2.5),
+                          Text(
+                            metaSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: Color(0xFF94A3B8),
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _qtyController,
-              focusNode: _qtyFocusNode,
-              autofocus: true,
-              textInputAction: TextInputAction.done,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              style: AppTheme.numericStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Quantité (g)',
-                suffixText: 'g',
-              ),
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => submit(),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceElevated,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _MacroPreviewChip(
-                    label: 'Calories',
-                    value: '${previewKcal.round()}',
-                    unit: 'kcal',
-                    color: AppColors.calories,
-                  ),
-                  _MacroPreviewChip(
-                    label: 'Protéines',
-                    value: '${previewP.round()}',
-                    unit: 'g',
-                    color: AppColors.protein,
-                  ),
-                  _MacroPreviewChip(
-                    label: 'Lipides',
-                    value: '${previewF.round()}',
-                    unit: 'g',
-                    color: AppColors.fat,
-                  ),
-                  _MacroPreviewChip(
-                    label: 'Glucides',
-                    value: '${previewC.round()}',
-                    unit: 'g',
-                    color: AppColors.carbs,
+                    ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: qty > 0 ? submit : null,
-              child: const Text('Mettre à jour'),
-            ),
-          ],
+              const SizedBox(height: 14),
+              PortionAwareQuantitySection(
+                initialQuantityG: _draftQtyG,
+                servingWeightG: food.servingSizeG,
+                servingLabel: food.servingLabel,
+                showGramQuickChips: true,
+                autofocus: true,
+                onSaveServing: (sizeG, label) async {
+                  final updated = await ref
+                      .read(foodRepositoryProvider)
+                      .updateFoodServing(
+                        foodId: food.id,
+                        servingSizeG: sizeG,
+                        servingLabel: label,
+                      );
+                  if (!mounted) return true;
+                  setState(() {
+                    _food = _food.copyWithServing(
+                      servingSizeG: updated.servingSizeG,
+                      servingLabel: updated.servingLabel,
+                    );
+                  });
+                  ref.invalidate(foodSuggestionsProvider);
+                  return true;
+                },
+                onQuantityChanged: (g) => setState(() => _draftQtyG = g),
+                onSubmitted: submit,
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _MacroPreviewChip(
+                      label: 'Calories',
+                      value: '${previewKcal.round()}',
+                      unit: 'kcal',
+                      color: AppColors.calories,
+                    ),
+                    _MacroPreviewChip(
+                      label: 'Protéines',
+                      value: '${previewP.round()}',
+                      unit: 'g',
+                      color: AppColors.protein,
+                    ),
+                    _MacroPreviewChip(
+                      label: 'Lipides',
+                      value: '${previewF.round()}',
+                      unit: 'g',
+                      color: AppColors.fat,
+                    ),
+                    _MacroPreviewChip(
+                      label: 'Glucides',
+                      value: '${previewC.round()}',
+                      unit: 'g',
+                      color: AppColors.carbs,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: qty > 0 ? submit : null,
+                child: const Text('Mettre à jour'),
+              ),
+            ],
+          ),
         ),
       ),
     );

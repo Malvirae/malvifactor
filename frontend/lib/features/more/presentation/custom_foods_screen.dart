@@ -31,7 +31,12 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final brandCtrl = TextEditingController(text: existing?.brand ?? '');
     final servingCtrl = TextEditingController(
-      text: _fmt(existing?.servingSizeG ?? 100.0),
+      text: (existing != null && existing.hasServing)
+          ? _fmt(existing.servingSizeG!)
+          : '',
+    );
+    final servingLabelCtrl = TextEditingController(
+      text: (existing?.servingLabel ?? '').trim(),
     );
     final kcalCtrl = TextEditingController(
       text: existing != null ? _fmt(existing.kcalPer100g) : '',
@@ -87,11 +92,11 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: TextField(
-                      controller: servingCtrl,
+                      controller: fiberCtrl,
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
                       decoration:
-                          const InputDecoration(labelText: 'Portion (g)'),
+                          const InputDecoration(labelText: 'Fibres / 100g'),
                     ),
                   ),
                 ],
@@ -128,11 +133,32 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
                 ],
               ),
               const SizedBox(height: 10),
-              TextField(
-                controller: fiberCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Fibres / 100g'),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: servingCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Portion (g)',
+                        hintText: 'optionnel',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      controller: servingLabelCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nom portion',
+                        hintText: 'galette, pot, tranche...',
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -148,13 +174,26 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
               double parse(TextEditingController c, double fallback) =>
                   double.tryParse(c.text.trim().replaceAll(',', '.')) ??
                   fallback;
+              double? parseOptionalServing(TextEditingController c) {
+                final raw = c.text.trim().replaceAll(',', '.');
+                if (raw.isEmpty) return null;
+                final v = double.tryParse(raw);
+                if (v == null || v <= 0 || v > 5000) return null;
+                return v;
+              }
+
+              final nextServingG = parseOptionalServing(servingCtrl);
+              final nextServingLabel = nextServingG != null
+                  ? servingLabelCtrl.text.trim()
+                  : null;
 
               final repo = ref.read(foodRepositoryProvider);
               if (existing == null) {
                 await repo.createCustomFood(
                   name: nameCtrl.text.trim(),
                   brand: brandCtrl.text.trim(),
-                  servingSizeG: parse(servingCtrl, 100.0),
+                  servingSizeG: nextServingG,
+                  servingLabel: nextServingLabel,
                   kcalPer100g: parse(kcalCtrl, 0.0),
                   proteinPer100g: parse(pCtrl, 0.0),
                   fatPer100g: parse(fCtrl, 0.0),
@@ -166,7 +205,9 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
                   foodId: existing.id,
                   name: nameCtrl.text.trim(),
                   brand: brandCtrl.text.trim(),
-                  servingSizeG: parse(servingCtrl, existing.servingSizeG),
+                  servingSizeG: nextServingG,
+                  servingLabel: nextServingLabel,
+                  updateServing: true,
                   kcalPer100g: parse(kcalCtrl, existing.kcalPer100g),
                   proteinPer100g: parse(pCtrl, existing.proteinPer100g),
                   fatPer100g: parse(fCtrl, existing.fatPer100g),
@@ -323,8 +364,7 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
                                 final hasBarcode = ean.isNotEmpty;
                                 final hasMetaRow =
                                     brandStoresMeta != null || hasBarcode;
-                                final hasCustomServing = food.servingSizeG > 0 &&
-                                    (food.servingSizeG - 100.0).abs() > 0.1;
+                                final hasCustomServing = food.hasServing;
 
                                 return InkWell(
                                   onTap: () => _openFoodEditor(existing: food),
@@ -444,7 +484,7 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
                                                   fatG: food.fatPer100g,
                                                   carbsG: food.carbsPer100g,
                                                   suffix: hasCustomServing
-                                                      ? ' / 100g · Port. ${formatGramsText(food.servingSizeG)}'
+                                                      ? ' / 100g · ${formatSingleServingReference(food.servingSizeG!, food.servingLabel)}'
                                                       : ' / 100g',
                                                   fontSize: 11.5,
                                                   macroDecimals: 1,

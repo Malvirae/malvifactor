@@ -22,6 +22,8 @@ class RecipeIngredientDetail(BaseModel):
     stores: str | None = None
     source: str = "ciqual"
     category: str | None = None
+    serving_size_g: float | None = None
+    serving_label: str | None = None
     kcal_per_100g: float
     protein_per_100g: float
     fat_per_100g: float

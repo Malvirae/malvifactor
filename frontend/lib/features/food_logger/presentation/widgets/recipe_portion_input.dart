@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 
@@ -42,13 +43,91 @@ String formatGramsText(double grams) =>
 String formatPortionsWord(double portions) =>
     portions >= 1.995 ? 'portions' : 'portion';
 
+const Set<String> _kGenericServingLabels = {
+  '',
+  'portion',
+  'portions',
+  '1 portion',
+  'part',
+  'parts',
+  'serving',
+  'servings',
+};
+
+bool _isGenericLabel(String? label) {
+  final clean = (label ?? '').trim().toLowerCase();
+  return _kGenericServingLabels.contains(clean);
+}
+
+bool _startsWithDigit(String text) => RegExp(r'^\d').hasMatch(text);
+
+String _pluralizeFrenchWord(String word) {
+  final trimmed = word.trim();
+  if (trimmed.isEmpty || trimmed.contains(' ')) return trimmed;
+  final lower = trimmed.toLowerCase();
+  if (lower.endsWith('s') || lower.endsWith('x') || lower.endsWith('z')) {
+    return trimmed;
+  }
+  if (lower.endsWith('eau') || lower.endsWith('au') || lower.endsWith('eu')) {
+    return '${trimmed}x';
+  }
+  return '${trimmed}s';
+}
+
+String _capitalizeFirst(String text) {
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return trimmed;
+  return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
+}
+
+String formatServingUnitWord(
+  double count,
+  String? label, {
+  bool compact = false,
+}) {
+  if (_isGenericLabel(label)) {
+    return compact ? 'port.' : formatPortionsWord(count);
+  }
+  final trimmed = label!.trim();
+  if (_startsWithDigit(trimmed)) {
+    return trimmed;
+  }
+  if (count >= 1.995) {
+    return _pluralizeFrenchWord(trimmed);
+  }
+  return trimmed;
+}
+
+String formatServingPillTitle(String? label) {
+  if (_isGenericLabel(label)) {
+    return 'Portions';
+  }
+  final trimmed = label!.trim();
+  if (_startsWithDigit(trimmed)) {
+    return trimmed;
+  }
+  return _capitalizeFirst(_pluralizeFrenchWord(trimmed));
+}
+
+String formatSingleServingReference(double servingWeightG, String? label) {
+  final gStr = formatGramsText(servingWeightG);
+  if (_isGenericLabel(label)) {
+    return '1 portion = $gStr';
+  }
+  final trimmed = label!.trim();
+  if (_startsWithDigit(trimmed)) {
+    return '$trimmed = $gStr';
+  }
+  return '1 $trimmed = $gStr';
+}
+
 bool isSimpleServingMultiple(double quantityG, double servingWeightG) {
   if (quantityG <= 0 || servingWeightG <= 0) return false;
   final ratio = quantityG / servingWeightG;
   final nearestQuarter = (ratio * 4).round() / 4.0;
   if (nearestQuarter <= 0) return false;
-  return (ratio - nearestQuarter).abs() <= 0.025 ||
-      (quantityG - nearestQuarter * servingWeightG).abs() <= 1.0;
+  final tolG = (servingWeightG * 0.04).clamp(0.15, 0.5);
+  return (quantityG - nearestQuarter * servingWeightG).abs() <= tolG;
 }
 
 double snapPortionValue(double quantityG, double servingWeightG) {
@@ -60,16 +139,45 @@ double snapPortionValue(double quantityG, double servingWeightG) {
   return ratio;
 }
 
-String formatRecipeUnitSubtitle(double quantityG, double? servingWeightG) {
+String formatFoodQuantityDisplay(
+  double quantityG,
+  double? servingWeightG,
+  String? servingLabel, {
+  bool isRecipe = false,
+  bool compact = false,
+}) {
   if (servingWeightG == null || servingWeightG <= 0) {
     return formatGramsText(quantityG);
   }
-  final ratio = quantityG / servingWeightG;
   if (isSimpleServingMultiple(quantityG, servingWeightG)) {
     final p = snapPortionValue(quantityG, servingWeightG);
-    return '${formatFrNumber(p, decimals: 2)} ${formatPortionsWord(p)} (${formatGramsText(quantityG)})';
+    final gStr = formatGramsText(quantityG);
+    final trimmedLabel = (servingLabel ?? '').trim();
+    if (trimmedLabel.isNotEmpty && _startsWithDigit(trimmedLabel)) {
+      if ((p - 1.0).abs() < 0.01) {
+        return '$trimmedLabel ($gStr)';
+      }
+      return '${formatFrNumber(p, decimals: 2)} × $trimmedLabel ($gStr)';
+    }
+    final unit = formatServingUnitWord(p, servingLabel, compact: compact);
+    return '${formatFrNumber(p, decimals: 2)} $unit ($gStr)';
   }
-  return '${formatGramsText(quantityG)} (${formatFrNumber(ratio, decimals: 2, trimTrailingZero: false)} ${formatPortionsWord(ratio)})';
+  if (isRecipe) {
+    final ratio = quantityG / servingWeightG;
+    final unit = compact ? 'port.' : formatPortionsWord(ratio);
+    return '${formatGramsText(quantityG)} (${formatFrNumber(ratio, decimals: 2, trimTrailingZero: false)} $unit)';
+  }
+  return formatGramsText(quantityG);
+}
+
+String formatRecipeUnitSubtitle(double quantityG, double? servingWeightG) {
+  return formatFoodQuantityDisplay(
+    quantityG,
+    servingWeightG,
+    null,
+    isRecipe: true,
+    compact: false,
+  );
 }
 
 class ColoredMacroInlineRow extends StatelessWidget {
@@ -159,21 +267,32 @@ class PortionAwareQuantitySection extends StatefulWidget {
     super.key,
     required this.initialQuantityG,
     this.servingWeightG,
+    this.servingLabel,
     this.totalWeightG,
     this.servingsCount,
+    this.isRecipe = false,
+    this.defaultToPortions = false,
     this.showGramQuickChips = false,
     this.autofocus = false,
     this.trailingBesideInput,
+    this.onSaveServing,
+    this.onSubmitted,
     required this.onQuantityChanged,
   });
 
   final double initialQuantityG;
   final double? servingWeightG;
+  final String? servingLabel;
   final double? totalWeightG;
   final double? servingsCount;
+  final bool isRecipe;
+  final bool defaultToPortions;
   final bool showGramQuickChips;
   final bool autofocus;
   final Widget? trailingBesideInput;
+  final Future<bool> Function(double? servingSizeG, String? servingLabel)?
+      onSaveServing;
+  final VoidCallback? onSubmitted;
   final ValueChanged<double> onQuantityChanged;
 
   @override
@@ -183,41 +302,56 @@ class PortionAwareQuantitySection extends StatefulWidget {
 
 class _PortionAwareQuantitySectionState
     extends State<PortionAwareQuantitySection> {
-  static const List<double> _quickPortions = [0.5, 1.0, 1.5, 2.0];
+  static const List<double> _quickPortions = [0.5, 1.0, 1.5, 2.0, 3.0];
   static const List<int> _quickGrams = [30, 50, 100, 150, 200, 250];
+  static const Color _accentCyan = Color(0xFF22D3EE);
 
   late final TextEditingController _controller;
   final FocusNode _focusNode = FocusNode();
 
+  final TextEditingController _editSizeController = TextEditingController();
+  final TextEditingController _editLabelController = TextEditingController();
+
+  double? _servingWeightG;
+  String? _servingLabel;
   late bool _isPortionsMode;
   late double _quantityG;
   double _portions = 1.0;
 
+  bool _editingServing = false;
+  bool _savingServing = false;
+  String? _servingError;
+
   bool get _supportsPortions =>
-      widget.servingWeightG != null && widget.servingWeightG! > 0;
+      _servingWeightG != null && _servingWeightG! > 0;
 
   @override
   void initState() {
     super.initState();
+    _servingWeightG =
+        (widget.servingWeightG != null && widget.servingWeightG! > 0)
+            ? widget.servingWeightG
+            : null;
+    _servingLabel = widget.servingLabel;
+
     _quantityG = widget.initialQuantityG > 0
         ? widget.initialQuantityG
-        : (widget.servingWeightG != null && widget.servingWeightG! > 0
-            ? widget.servingWeightG!
-            : 100.0);
+        : (_supportsPortions ? _servingWeightG! : 100.0);
 
     if (_supportsPortions &&
-        isSimpleServingMultiple(_quantityG, widget.servingWeightG!)) {
+        (widget.defaultToPortions ||
+            isSimpleServingMultiple(_quantityG, _servingWeightG!))) {
       _isPortionsMode = true;
-      _portions = snapPortionValue(_quantityG, widget.servingWeightG!);
+      _portions = isSimpleServingMultiple(_quantityG, _servingWeightG!)
+          ? snapPortionValue(_quantityG, _servingWeightG!)
+          : 1.0;
       _quantityG = double.parse(
-        (_portions * widget.servingWeightG!).toStringAsFixed(1),
+        (_portions * _servingWeightG!).toStringAsFixed(1),
       );
       _controller = TextEditingController(text: _formatInput(_portions));
     } else {
       _isPortionsMode = false;
-      _portions = _supportsPortions
-          ? _quantityG / widget.servingWeightG!
-          : 1.0;
+      _portions = _supportsPortions ? _quantityG / _servingWeightG! : 1.0;
       _controller = TextEditingController(text: _formatInput(_quantityG));
     }
 
@@ -232,6 +366,23 @@ class _PortionAwareQuantitySectionState
           );
         }
       });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PortionAwareQuantitySection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.servingWeightG != widget.servingWeightG ||
+        oldWidget.servingLabel != widget.servingLabel) {
+      _servingWeightG =
+          (widget.servingWeightG != null && widget.servingWeightG! > 0)
+              ? widget.servingWeightG
+              : null;
+      _servingLabel = widget.servingLabel;
+      if (!_supportsPortions && _isPortionsMode) {
+        _isPortionsMode = false;
+        _controller.text = _formatInput(_quantityG);
+      }
     }
   }
 
@@ -253,6 +404,8 @@ class _PortionAwareQuantitySectionState
     _focusNode.removeListener(_selectAllOnFocus);
     _focusNode.dispose();
     _controller.dispose();
+    _editSizeController.dispose();
+    _editLabelController.dispose();
     super.dispose();
   }
 
@@ -268,7 +421,7 @@ class _PortionAwareQuantitySectionState
 
   void _switchMode(bool toPortions) {
     if (!_supportsPortions || toPortions == _isPortionsMode) return;
-    final sw = widget.servingWeightG!;
+    final sw = _servingWeightG!;
     setState(() {
       _isPortionsMode = toPortions;
       if (toPortions) {
@@ -294,7 +447,7 @@ class _PortionAwareQuantitySectionState
 
   void _setPortions(double p) {
     if (!_supportsPortions) return;
-    final sw = widget.servingWeightG!;
+    final sw = _servingWeightG!;
     final newGrams = double.parse((p * sw).toStringAsFixed(1));
     setState(() {
       _isPortionsMode = true;
@@ -310,7 +463,7 @@ class _PortionAwareQuantitySectionState
       _isPortionsMode = false;
       _quantityG = grams;
       if (_supportsPortions) {
-        _portions = grams / widget.servingWeightG!;
+        _portions = grams / _servingWeightG!;
       }
       _controller.text = _formatInput(grams);
     });
@@ -331,7 +484,7 @@ class _PortionAwareQuantitySectionState
     }
 
     if (_isPortionsMode && _supportsPortions) {
-      final sw = widget.servingWeightG!;
+      final sw = _servingWeightG!;
       final newGrams = double.parse((parsed * sw).toStringAsFixed(1));
       setState(() {
         _portions = parsed;
@@ -342,27 +495,142 @@ class _PortionAwareQuantitySectionState
       setState(() {
         _quantityG = parsed;
         if (_supportsPortions) {
-          _portions = parsed / widget.servingWeightG!;
+          _portions = parsed / _servingWeightG!;
         }
       });
       widget.onQuantityChanged(parsed);
     }
   }
 
+  void _openServingEditor() {
+    _editSizeController.text =
+        _supportsPortions ? _formatInput(_servingWeightG!) : '';
+    _editLabelController.text =
+        (_servingLabel != null && !_isGenericLabel(_servingLabel))
+            ? _servingLabel!
+            : '';
+    setState(() {
+      _servingError = null;
+      _editingServing = true;
+    });
+  }
+
+  Future<void> _submitServingEditor({bool clear = false}) async {
+    final saver = widget.onSaveServing;
+    if (saver == null || _savingServing) return;
+
+    double? nextSize;
+    String? nextLabel;
+
+    if (!clear) {
+      final parsed = double.tryParse(
+        _editSizeController.text.trim().replaceAll(',', '.'),
+      );
+      if (parsed == null || parsed <= 0 || parsed > 5000) {
+        setState(() {
+          _servingError = 'Indiquez un poids valide entre 0,1 et 5000 g.';
+        });
+        return;
+      }
+      nextSize = double.parse(parsed.toStringAsFixed(1));
+      final rawLabel = _editLabelController.text.trim();
+      nextLabel = rawLabel.isEmpty ? 'portion' : rawLabel;
+    }
+
+    final hadServingBefore = _supportsPortions;
+    setState(() {
+      _savingServing = true;
+      _servingError = null;
+    });
+
+    bool ok = false;
+    try {
+      ok = await saver(nextSize, nextLabel);
+    } catch (_) {
+      ok = false;
+    }
+
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _savingServing = false;
+        _servingError = 'Impossible d’enregistrer la portion.';
+      });
+      return;
+    }
+
+    double? notifyGrams;
+    setState(() {
+      _savingServing = false;
+      _editingServing = false;
+      _servingWeightG = nextSize;
+      _servingLabel = nextLabel;
+
+      if (nextSize == null || nextSize <= 0) {
+        _isPortionsMode = false;
+        _portions = 1.0;
+        _controller.text = _formatInput(_quantityG);
+      } else if (!hadServingBefore) {
+        _isPortionsMode = true;
+        if (isSimpleServingMultiple(_quantityG, nextSize)) {
+          _portions = snapPortionValue(_quantityG, nextSize);
+        } else {
+          _portions = 1.0;
+        }
+        _quantityG = double.parse((_portions * nextSize).toStringAsFixed(1));
+        _controller.text = _formatInput(_portions);
+        notifyGrams = _quantityG;
+      } else if (_isPortionsMode) {
+        _quantityG = double.parse((_portions * nextSize).toStringAsFixed(1));
+        notifyGrams = _quantityG;
+      } else {
+        _portions = _quantityG / nextSize;
+      }
+    });
+
+    if (notifyGrams != null) {
+      widget.onQuantityChanged(notifyGrams!);
+    }
+  }
+
+  String _portionInputLabel() {
+    if (_isGenericLabel(_servingLabel)) {
+      return 'Nombre de portions';
+    }
+    final trimmed = _servingLabel!.trim();
+    if (_startsWithDigit(trimmed)) {
+      return 'Nombre ($trimmed)';
+    }
+    return 'Nombre de ${_pluralizeFrenchWord(trimmed)}';
+  }
+
+  String _portionSuffixText() {
+    if (_isGenericLabel(_servingLabel)) return 'part';
+    final trimmed = _servingLabel!.trim();
+    if (_startsWithDigit(trimmed)) return '×';
+    final word = formatServingUnitWord(_portions, trimmed);
+    return word.length <= 10 ? word : 'part';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final sw = widget.servingWeightG;
+    final sw = _servingWeightG;
+    final canEditServing = !widget.isRecipe && widget.onSaveServing != null;
+
     final textField = TextField(
       controller: _controller,
       focusNode: _focusNode,
       autofocus: widget.autofocus,
+      textInputAction:
+          widget.onSubmitted != null ? TextInputAction.done : null,
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       style: AppTheme.numericStyle(fontSize: 16, fontWeight: FontWeight.w700),
       decoration: InputDecoration(
-        labelText: _isPortionsMode ? 'Nombre de portions' : 'Quantité (g)',
-        suffixText: _isPortionsMode ? 'part' : 'g',
+        labelText: _isPortionsMode ? _portionInputLabel() : 'Quantité (g)',
+        suffixText: _isPortionsMode ? _portionSuffixText() : 'g',
       ),
       onChanged: _onTextChanged,
+      onSubmitted: widget.onSubmitted != null ? (_) => widget.onSubmitted!() : null,
     );
 
     return Column(
@@ -381,7 +649,7 @@ class _PortionAwareQuantitySectionState
               children: [
                 Expanded(
                   child: _ModePill(
-                    label: 'Portions',
+                    label: formatServingPillTitle(_servingLabel),
                     selected: _isPortionsMode,
                     onTap: () => _switchMode(true),
                   ),
@@ -411,7 +679,8 @@ class _PortionAwareQuantitySectionState
           textField,
         if (_supportsPortions && sw != null) ...[
           const SizedBox(height: 8),
-          _buildEquivalenceBanner(sw),
+          _buildEquivalenceBanner(sw, canEditServing: canEditServing),
+          if (canEditServing) _buildAnimatedServingEditor(),
           if (_isPortionsMode) ...[
             const SizedBox(height: 10),
             Wrap(
@@ -441,143 +710,320 @@ class _PortionAwareQuantitySectionState
             ),
           ] else if (widget.showGramQuickChips) ...[
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _quickGrams.map((g) {
-                final selected = (_quantityG - g).abs() < 0.01;
-                return ChoiceChip(
-                  label: Text('${g}g'),
-                  selected: selected,
-                  showCheckmark: false,
-                  selectedColor: AppColors.calories,
-                  backgroundColor: AppColors.surfaceElevated,
-                  side: BorderSide(
-                    color: selected ? AppColors.calories : AppColors.border,
-                  ),
-                  labelStyle: AppTheme.numericStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: selected
-                        ? AppColors.background
-                        : AppColors.textPrimary,
-                  ),
-                  onSelected: (_) => _setGrams(g.toDouble()),
-                );
-              }).toList(),
-            ),
+            _buildGramChips(),
           ],
-        ] else if (widget.showGramQuickChips) ...[
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: _quickGrams.map((g) {
-              final selected = (_quantityG - g).abs() < 0.01;
-              return ChoiceChip(
-                label: Text('${g}g'),
-                selected: selected,
-                showCheckmark: false,
-                selectedColor: AppColors.calories,
-                backgroundColor: AppColors.surfaceElevated,
-                side: BorderSide(
-                  color: selected ? AppColors.calories : AppColors.border,
+        ] else ...[
+          if (widget.showGramQuickChips) ...[
+            const SizedBox(height: 10),
+            _buildGramChips(),
+          ],
+          if (canEditServing) ...[
+            const SizedBox(height: 8),
+            if (!_editingServing)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: InkWell(
+                  onTap: _openServingEditor,
+                  borderRadius: BorderRadius.circular(8),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.plus,
+                          size: 14,
+                          color: _accentCyan,
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          'Définir une portion',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: _accentCyan,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                labelStyle: AppTheme.numericStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: selected
-                      ? AppColors.background
-                      : AppColors.textPrimary,
-                ),
-                onSelected: (_) => _setGrams(g.toDouble()),
-              );
-            }).toList(),
-          ),
+              ),
+            _buildAnimatedServingEditor(),
+          ],
         ],
       ],
     );
   }
 
-  Widget _buildEquivalenceBanner(double sw) {
-    final cyan = const Color(0xFF22D3EE);
-    if (_isPortionsMode) {
-      final portionsStr = formatFrNumber(_portions, decimals: 2);
-      final totalPortionsStr = widget.servingsCount != null &&
-              widget.servingsCount! > 0
-          ? formatFrNumber(widget.servingsCount!, decimals: 1)
-          : null;
-      final totalWeightStr = widget.totalWeightG != null &&
-              widget.totalWeightG! > 0
-          ? formatGramsText(widget.totalWeightG!)
-          : null;
+  Widget _buildGramChips() {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: _quickGrams.map((g) {
+        final selected = (_quantityG - g).abs() < 0.01;
+        return ChoiceChip(
+          label: Text('${g}g'),
+          selected: selected,
+          showCheckmark: false,
+          selectedColor: AppColors.calories,
+          backgroundColor: AppColors.surfaceElevated,
+          side: BorderSide(
+            color: selected ? AppColors.calories : AppColors.border,
+          ),
+          labelStyle: AppTheme.numericStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: selected ? AppColors.background : AppColors.textPrimary,
+          ),
+          onSelected: (_) => _setGrams(g.toDouble()),
+        );
+      }).toList(),
+    );
+  }
 
-      final detailParts = <String>[
-        if (totalPortionsStr != null) '$portionsStr / $totalPortionsStr de la recette',
-        if (totalWeightStr != null) '$totalWeightStr au total',
-      ];
-
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: cyan.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: cyan.withValues(alpha: 0.3)),
-        ),
-        child: Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 6,
-          runSpacing: 2,
-          children: [
-            Text(
-              '= ${formatGramsText(_quantityG)}',
-              style: AppTheme.numericStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                color: cyan,
-              ),
-            ),
-            if (detailParts.isNotEmpty)
-              Text(
-                '(${detailParts.join(' — ')})',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  color: AppColors.textSecondary,
+  Widget _buildAnimatedServingEditor() {
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      child: _editingServing
+          ? Container(
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _accentCyan.withValues(alpha: 0.4),
                 ),
               ),
-          ],
-        ),
-      );
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _supportsPortions
+                        ? 'Modifier la portion par défaut'
+                        : 'Définir une portion par défaut',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: _editSizeController,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          style: AppTheme.numericStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Poids (g)',
+                            hintText: 'ex. 30',
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: _editLabelController,
+                          textCapitalization: TextCapitalization.none,
+                          style: const TextStyle(fontSize: 14),
+                          decoration: const InputDecoration(
+                            labelText: 'Nom (optionnel)',
+                            hintText: 'galette, pot, tranche...',
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_servingError != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _servingError!,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      if (_supportsPortions)
+                        TextButton(
+                          onPressed: _savingServing
+                              ? null
+                              : () => _submitServingEditor(clear: true),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: AppColors.error,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          child: const Text(
+                            'Supprimer',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: _savingServing
+                            ? null
+                            : () => setState(() => _editingServing = false),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        child: const Text(
+                          'Annuler',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ElevatedButton(
+                        onPressed:
+                            _savingServing ? null : () => _submitServingEditor(),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _accentCyan,
+                          foregroundColor: AppColors.background,
+                          minimumSize: const Size(0, 34),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                        ),
+                        child: _savingServing
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: AppColors.background,
+                                ),
+                              )
+                            : const Text(
+                                'Enregistrer',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            )
+          : const SizedBox.shrink(),
+    );
+  }
+
+  Widget _buildEquivalenceBanner(double sw, {required bool canEditServing}) {
+    final refText = formatSingleServingReference(sw, _servingLabel);
+    late final String primaryText;
+    late final String secondaryText;
+
+    if (_isPortionsMode) {
+      primaryText = '= ${formatGramsText(_quantityG)}';
+      if (widget.isRecipe) {
+        final portionsStr = formatFrNumber(_portions, decimals: 2);
+        final totalPortionsStr =
+            widget.servingsCount != null && widget.servingsCount! > 0
+                ? formatFrNumber(widget.servingsCount!, decimals: 1)
+                : null;
+        final totalWeightStr =
+            widget.totalWeightG != null && widget.totalWeightG! > 0
+                ? formatGramsText(widget.totalWeightG!)
+                : null;
+        final detailParts = <String>[
+          if (totalPortionsStr != null)
+            '$portionsStr / $totalPortionsStr de la recette',
+          if (totalWeightStr != null) '$totalWeightStr au total',
+        ];
+        secondaryText =
+            detailParts.isNotEmpty ? '(${detailParts.join(' — ')})' : '($refText)';
+      } else {
+        secondaryText = '($refText)';
+      }
+    } else {
+      final equivPortions = sw > 0 ? (_quantityG / sw) : 0.0;
+      final trimmedLabel = (_servingLabel ?? '').trim();
+      if (trimmedLabel.isNotEmpty && _startsWithDigit(trimmedLabel)) {
+        primaryText =
+            '≈ ${formatFrNumber(equivPortions, decimals: 2, trimTrailingZero: false)} × $trimmedLabel';
+      } else {
+        final unit = formatServingUnitWord(equivPortions, _servingLabel);
+        primaryText =
+            '≈ ${formatFrNumber(equivPortions, decimals: 2, trimTrailingZero: false)} $unit';
+      }
+      secondaryText = '($refText)';
     }
 
-    final equivPortions = sw > 0 ? (_quantityG / sw) : 0.0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: cyan.withValues(alpha: 0.08),
+        color: _accentCyan.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: cyan.withValues(alpha: 0.3)),
+        border: Border.all(color: _accentCyan.withValues(alpha: 0.3)),
       ),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 6,
-        runSpacing: 2,
+      child: Row(
         children: [
-          Text(
-            '≈ ${formatFrNumber(equivPortions, decimals: 2, trimTrailingZero: false)} ${formatPortionsWord(equivPortions)}',
-            style: AppTheme.numericStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: cyan,
+          Expanded(
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 2,
+              children: [
+                Text(
+                  primaryText,
+                  style: AppTheme.numericStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: _accentCyan,
+                  ),
+                ),
+                Text(
+                  secondaryText,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
             ),
           ),
-          Text(
-            '(1 portion = ${formatGramsText(sw)})',
-            style: const TextStyle(
-              fontSize: 11.5,
-              color: AppColors.textSecondary,
+          if (canEditServing) ...[
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: () {
+                if (_editingServing) {
+                  setState(() => _editingServing = false);
+                } else {
+                  _openServingEditor();
+                }
+              },
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Icon(
+                  _editingServing ? LucideIcons.x : LucideIcons.pencil,
+                  size: 14,
+                  color: _accentCyan,
+                ),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -601,7 +1047,7 @@ class _ModePill extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? const Color(0xFF22D3EE) : Colors.transparent,
@@ -609,6 +1055,8 @@ class _ModePill extends StatelessWidget {
         ),
         child: Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w800,

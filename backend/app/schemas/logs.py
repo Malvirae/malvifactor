@@ -88,6 +88,8 @@ class FoodLogItem(BaseModel):
     fat_g: float
     carbs_g: float
     created_at: datetime
+    serving_size_g: float | None = None
+    serving_label: str | None = None
     recipe_servings: float | None = None
     recipe_total_weight_g: float | None = None
     recipe_serving_weight_g: float | None = None

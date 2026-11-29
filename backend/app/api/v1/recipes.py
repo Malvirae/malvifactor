@@ -96,6 +96,8 @@ def _serialize_recipe(recipe: Recipe) -> RecipeResponse:
                 stores=ing.food.stores,
                 source=food_source,
                 category=None,
+                serving_size_g=ing.food.serving_size_g,
+                serving_label=ing.food.serving_label,
                 kcal_per_100g=ing.food.kcal_per_100g,
                 protein_per_100g=ing.food.protein_per_100g,
                 fat_per_100g=ing.food.fat_per_100g,

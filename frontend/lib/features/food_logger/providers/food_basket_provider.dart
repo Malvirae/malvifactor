@@ -36,6 +36,8 @@ class BasketItem {
     required this.proteinG,
     required this.fatG,
     required this.carbsG,
+    this.servingSizeG,
+    this.servingLabel,
     this.recipeServings,
     this.recipeTotalWeightG,
     this.recipeServingWeightG,
@@ -59,11 +61,47 @@ class BasketItem {
   final double proteinG;
   final double fatG;
   final double carbsG;
+  final double? servingSizeG;
+  final String? servingLabel;
   final double? recipeServings;
   final double? recipeTotalWeightG;
   final double? recipeServingWeightG;
 
   bool get isQuickAdd => itemType == 'quick';
+  bool get isRecipe => itemType == 'recipe';
+  double? get effectiveServingWeightG =>
+      isRecipe ? recipeServingWeightG : servingSizeG;
+
+  BasketItem withServing({
+    required double? servingSizeG,
+    required String? servingLabel,
+  }) {
+    return BasketItem(
+      localId: localId,
+      itemType: itemType,
+      source: source,
+      category: category,
+      foodId: foodId,
+      recipeId: recipeId,
+      customName: customName,
+      name: name,
+      brand: brand,
+      quantityG: quantityG,
+      kcalPer100g: kcalPer100g,
+      proteinPer100g: proteinPer100g,
+      fatPer100g: fatPer100g,
+      carbsPer100g: carbsPer100g,
+      kcal: kcal,
+      proteinG: proteinG,
+      fatG: fatG,
+      carbsG: carbsG,
+      servingSizeG: servingSizeG,
+      servingLabel: servingLabel,
+      recipeServings: recipeServings,
+      recipeTotalWeightG: recipeTotalWeightG,
+      recipeServingWeightG: recipeServingWeightG,
+    );
+  }
 
   BasketItem withQuantity(double newQtyG) {
     if (isQuickAdd) {
@@ -86,6 +124,8 @@ class BasketItem {
         proteinG: proteinG,
         fatG: fatG,
         carbsG: carbsG,
+        servingSizeG: servingSizeG,
+        servingLabel: servingLabel,
         recipeServings: recipeServings,
         recipeTotalWeightG: recipeTotalWeightG,
         recipeServingWeightG: recipeServingWeightG,
@@ -111,6 +151,8 @@ class BasketItem {
       proteinG: proteinPer100g * factor,
       fatG: fatPer100g * factor,
       carbsG: carbsPer100g * factor,
+      servingSizeG: servingSizeG,
+      servingLabel: servingLabel,
       recipeServings: recipeServings,
       recipeTotalWeightG: recipeTotalWeightG,
       recipeServingWeightG: recipeServingWeightG,
@@ -249,6 +291,8 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
         proteinG: food.proteinPer100g * factor,
         fatG: food.fatPer100g * factor,
         carbsG: food.carbsPer100g * factor,
+        servingSizeG: isRecipe ? null : food.servingSizeG,
+        servingLabel: isRecipe ? null : food.servingLabel,
         recipeServings: isRecipe ? food.servings : null,
         recipeTotalWeightG: isRecipe ? food.totalWeightG : null,
         recipeServingWeightG: isRecipe ? food.servingWeightG : null,
@@ -317,6 +361,8 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
         proteinG: suggestion.proteinPer100g * factor,
         fatG: suggestion.fatPer100g * factor,
         carbsG: suggestion.carbsPer100g * factor,
+        servingSizeG: suggestion.isRecipe ? null : suggestion.servingSizeG,
+        servingLabel: suggestion.isRecipe ? null : suggestion.servingLabel,
         recipeServings: suggestion.isRecipe ? suggestion.servings : null,
         recipeTotalWeightG: suggestion.isRecipe ? suggestion.totalWeightG : null,
         recipeServingWeightG:
@@ -358,6 +404,25 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
       items: [
         for (final item in state.items)
           if (item.localId == localId) item.withQuantity(newQtyG) else item,
+      ],
+    );
+  }
+
+  void updateFoodServingInBasket(
+    String foodId, {
+    required double? servingSizeG,
+    required String? servingLabel,
+  }) {
+    state = state.copyWith(
+      items: [
+        for (final item in state.items)
+          if (item.foodId == foodId)
+            item.withServing(
+              servingSizeG: servingSizeG,
+              servingLabel: servingLabel,
+            )
+          else
+            item,
       ],
     );
   }

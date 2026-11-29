@@ -17,6 +17,7 @@ from app.schemas.food import (
     FoodCreate,
     FoodCustomizeRequest,
     FoodResponse,
+    FoodServingUpdate,
     FoodSuggestionItem,
     FoodSuggestionsResponse,
     FoodUpdate,
@@ -30,6 +31,7 @@ from app.services.openfoodfacts import (
     search_openfoodfacts_products,
     tokenize_search_query,
 )
+from app.services.serving_parser import normalize_serving_input
 
 router = APIRouter(prefix="/foods", tags=["foods"])
 
@@ -48,10 +50,21 @@ def _circular_minutes_diff(log_time: time, target_hour: int) -> int:
     return min(diff, 1440 - diff)
 
 
-def _format_serving_label(quantity_g: float, base_size_g: float, base_label: str | None) -> str:
-    if base_label and abs(quantity_g - base_size_g) < 0.05:
+def _format_serving_label(
+    quantity_g: float, base_size_g: float | None, base_label: str | None
+) -> str:
+    if (
+        base_size_g is not None
+        and base_size_g > 0
+        and base_label
+        and abs(quantity_g - base_size_g) < 0.05
+    ):
         return base_label
-    qty_str = f"{round(quantity_g)}" if abs(quantity_g - round(quantity_g)) < 0.05 else f"{quantity_g:.1f}"
+    qty_str = (
+        f"{round(quantity_g)}"
+        if abs(quantity_g - round(quantity_g)) < 0.05
+        else f"{quantity_g:.1f}"
+    )
     return f"{qty_str} g"
 
 
@@ -677,8 +690,14 @@ def _build_grouped_food_item(
     last_qty: float | None = None,
     times_logged: int = 0,
 ) -> GroupedFoodItem:
-    preview_qty = last_qty if (last_qty is not None and last_qty > 0) else (
-        food.serving_size_g if food.serving_size_g > 0 else 100.0
+    preview_qty = (
+        last_qty
+        if (last_qty is not None and last_qty > 0)
+        else (
+            food.serving_size_g
+            if (food.serving_size_g is not None and food.serving_size_g > 0)
+            else 100.0
+        )
     )
     factor = preview_qty / 100.0
     source_str = "openfoodfacts" if food.source == FoodSource.OFF else food.source.value
@@ -1142,6 +1161,16 @@ async def create_custom_food(
 ) -> Food:
     """Create or upsert (by barcode) a custom food owned by the current user."""
     clean_ext = payload.external_id.strip().replace(" ", "") if payload.external_id else None
+    try:
+        norm_serving_g, norm_serving_label = normalize_serving_input(
+            payload.serving_size_g, payload.serving_label
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
     if clean_ext:
         existing_res = await db.execute(
             select(Food)
@@ -1157,10 +1186,8 @@ async def create_custom_food(
             existing.name = payload.name.strip()
             existing.brand = payload.brand.strip() if payload.brand else None
             existing.stores = payload.stores.strip() if payload.stores else None
-            existing.serving_size_g = payload.serving_size_g
-            existing.serving_label = (
-                payload.serving_label.strip() if payload.serving_label else None
-            )
+            existing.serving_size_g = norm_serving_g
+            existing.serving_label = norm_serving_label
             existing.kcal_per_100g = payload.kcal_per_100g
             existing.protein_per_100g = payload.protein_per_100g
             existing.fat_per_100g = payload.fat_per_100g
@@ -1176,8 +1203,8 @@ async def create_custom_food(
         name=payload.name.strip(),
         brand=payload.brand.strip() if payload.brand else None,
         stores=payload.stores.strip() if payload.stores else None,
-        serving_size_g=payload.serving_size_g,
-        serving_label=payload.serving_label.strip() if payload.serving_label else None,
+        serving_size_g=norm_serving_g,
+        serving_label=norm_serving_label,
         kcal_per_100g=payload.kcal_per_100g,
         protein_per_100g=payload.protein_per_100g,
         fat_per_100g=payload.fat_per_100g,
@@ -1211,6 +1238,47 @@ async def _get_owned_custom_food(
     return food
 
 
+@router.patch("/{food_id}/serving", response_model=FoodResponse)
+async def update_food_serving(
+    food_id: UUID,
+    payload: FoodServingUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Food:
+    """Set, update, or clear the default serving size and label on any accessible food."""
+    result = await db.execute(select(Food).where(Food.id == food_id))
+    food = result.scalar_one_or_none()
+    if food is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Aliment introuvable",
+        )
+    if (
+        food.created_by_user_id is not None
+        and food.created_by_user_id != current_user.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès refusé à cet aliment privé",
+        )
+
+    try:
+        norm_g, norm_label = normalize_serving_input(
+            payload.serving_size_g, payload.serving_label
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    food.serving_size_g = norm_g
+    food.serving_label = norm_label
+    await db.commit()
+    await db.refresh(food)
+    return food
+
+
 @router.put("/{food_id}", response_model=FoodResponse)
 async def update_custom_food(
     food_id: UUID,
@@ -1221,10 +1289,34 @@ async def update_custom_food(
     """Update a custom food owned by the current user."""
     food = await _get_owned_custom_food(db, food_id, current_user)
     updates = payload.model_dump(exclude_unset=True)
+    serving_touched = "serving_size_g" in updates or "serving_label" in updates
     for field, value in updates.items():
+        if field in ("serving_size_g", "serving_label"):
+            continue
         if isinstance(value, str):
             value = value.strip() or None
         setattr(food, field, value)
+
+    if serving_touched:
+        next_size = (
+            updates["serving_size_g"]
+            if "serving_size_g" in updates
+            else food.serving_size_g
+        )
+        next_label = (
+            updates["serving_label"]
+            if "serving_label" in updates
+            else food.serving_label
+        )
+        try:
+            norm_g, norm_label = normalize_serving_input(next_size, next_label)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+        food.serving_size_g = norm_g
+        food.serving_label = norm_label
 
     await db.commit()
     await db.refresh(food)
@@ -1262,13 +1354,58 @@ async def customize_food(
 
     if food.source == FoodSource.CUSTOM and food.created_by_user_id == current_user.id:
         updates = payload.model_dump(exclude_unset=True)
+        serving_touched = "serving_size_g" in updates or "serving_label" in updates
         for field, value in updates.items():
+            if field in ("serving_size_g", "serving_label"):
+                continue
             if isinstance(value, str):
                 value = value.strip() or None
             setattr(food, field, value)
+        if serving_touched:
+            next_size = (
+                updates["serving_size_g"]
+                if "serving_size_g" in updates
+                else food.serving_size_g
+            )
+            next_label = (
+                updates["serving_label"]
+                if "serving_label" in updates
+                else food.serving_label
+            )
+            try:
+                norm_g, norm_label = normalize_serving_input(next_size, next_label)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=str(exc),
+                ) from exc
+            food.serving_size_g = norm_g
+            food.serving_label = norm_label
         await db.commit()
         await db.refresh(food)
         return food
+
+    fields_set = payload.model_fields_set
+    serving_provided = "serving_size_g" in fields_set or "serving_label" in fields_set
+    next_serving_size = (
+        payload.serving_size_g if "serving_size_g" in fields_set else food.serving_size_g
+    )
+    next_serving_label = (
+        payload.serving_label if "serving_label" in fields_set else food.serving_label
+    )
+    if serving_provided:
+        try:
+            resolved_serving_g, resolved_serving_label = normalize_serving_input(
+                next_serving_size, next_serving_label
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+    else:
+        resolved_serving_g = food.serving_size_g
+        resolved_serving_label = food.serving_label
 
     clean_ext = food.external_id.strip().replace(" ", "") if food.external_id else None
     if clean_ext:
@@ -1288,10 +1425,9 @@ async def customize_food(
                 existing_custom.brand = payload.brand.strip() or None
             if payload.stores is not None:
                 existing_custom.stores = payload.stores.strip() or None
-            if payload.serving_size_g is not None:
-                existing_custom.serving_size_g = payload.serving_size_g
-            if payload.serving_label is not None:
-                existing_custom.serving_label = payload.serving_label.strip() or None
+            if serving_provided:
+                existing_custom.serving_size_g = resolved_serving_g
+                existing_custom.serving_label = resolved_serving_label
             if payload.kcal_per_100g is not None:
                 existing_custom.kcal_per_100g = payload.kcal_per_100g
             if payload.protein_per_100g is not None:
@@ -1320,16 +1456,8 @@ async def customize_food(
             if payload.stores is not None
             else food.stores
         ),
-        serving_size_g=(
-            payload.serving_size_g
-            if payload.serving_size_g is not None
-            else food.serving_size_g
-        ),
-        serving_label=(
-            payload.serving_label.strip() or None
-            if payload.serving_label is not None
-            else food.serving_label
-        ),
+        serving_size_g=resolved_serving_g,
+        serving_label=resolved_serving_label,
         kcal_per_100g=(
             payload.kcal_per_100g
             if payload.kcal_per_100g is not None

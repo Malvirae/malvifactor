@@ -9,6 +9,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.food import Food, FoodSource
+from app.services.serving_parser import parse_off_serving
 
 OPENFOODFACTS_API_URL = "https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
 OPENFOODFACTS_SEARCH_URL = "https://fr.openfoodfacts.org/cgi/search.pl"
@@ -154,10 +155,10 @@ async def get_or_fetch_food_by_barcode(
     brand = _clean_comma_list(product.get("brands"))
     stores = _clean_comma_list(product.get("stores"))
 
-    serving_qty = _to_float(product.get("serving_quantity"), default=None)
-    serving_size_g = serving_qty if serving_qty and serving_qty > 0 else 100.0
-    raw_serving_label = str(product.get("serving_size") or "").strip()
-    serving_label = raw_serving_label[:100] if raw_serving_label else None
+    serving_size_g, serving_label = parse_off_serving(
+        product.get("serving_quantity"),
+        product.get("serving_size"),
+    )
 
     nutriments: dict[str, Any] = product.get("nutriments") or {}
     parsed = _extract_nutrition(nutriments)
@@ -271,6 +272,10 @@ async def search_openfoodfacts_products(
         if any(t in norm_stores for t in tokens):
             score += 15.0
 
+        parsed_serving_g, parsed_serving_label = parse_off_serving(
+            prod.get("serving_quantity"),
+            prod.get("serving_size"),
+        )
         scored_candidates.append(
             (
                 score,
@@ -279,9 +284,8 @@ async def search_openfoodfacts_products(
                     "name": raw_name[:255],
                     "brand": brand_str[:255] if brand_str else None,
                     "stores": stores_str[:255] if stores_str else None,
-                    "serving_qty": _to_float(prod.get("serving_quantity"), default=None),
-                    "serving_label": str(prod.get("serving_size") or "").strip()[:100]
-                    or None,
+                    "serving_size_g": parsed_serving_g,
+                    "serving_label": parsed_serving_label,
                     "macros": parsed_macros,
                 },
             )
@@ -317,19 +321,21 @@ async def search_openfoodfacts_products(
             if not existing.brand and item["brand"]:
                 existing.brand = item["brand"]
                 added_or_updated = True
+            if existing.serving_size_g is None and item["serving_size_g"] is not None:
+                existing.serving_size_g = item["serving_size_g"]
+                existing.serving_label = item["serving_label"]
+                added_or_updated = True
             persisted.append(existing)
             continue
 
         kcal, protein, fat, carbs, fiber = item["macros"]
-        serving_qty = item["serving_qty"]
-        serving_size_g = serving_qty if serving_qty and serving_qty > 0 else 100.0
         food = Food(
             source=FoodSource.OFF,
             external_id=code,
             name=item["name"],
             brand=item["brand"],
             stores=item["stores"],
-            serving_size_g=serving_size_g,
+            serving_size_g=item["serving_size_g"],
             serving_label=item["serving_label"],
             kcal_per_100g=kcal,
             protein_per_100g=protein,

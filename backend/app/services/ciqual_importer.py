@@ -255,7 +255,6 @@ async def import_ciqual(
         existing_food = existing_by_code.get(alim_code)
         if existing_food is not None:
             existing_food.name = name
-            existing_food.serving_size_g = 100.0
             existing_food.kcal_per_100g = kcal
             existing_food.protein_per_100g = protein
             existing_food.fat_per_100g = fat
@@ -268,7 +267,7 @@ async def import_ciqual(
                 external_id=alim_code,
                 name=name,
                 brand=None,
-                serving_size_g=100.0,
+                serving_size_g=None,
                 serving_label=None,
                 kcal_per_100g=kcal,
                 protein_per_100g=protein,

@@ -83,6 +83,8 @@ def _serialize_log_item(
         fat_g=log.fat_g,
         carbs_g=log.carbs_g,
         created_at=log.created_at,
+        serving_size_g=food.serving_size_g if food is not None else None,
+        serving_label=food.serving_label if food is not None else None,
         recipe_servings=recipe_servings,
         recipe_total_weight_g=recipe_total_weight_g,
         recipe_serving_weight_g=recipe_serving_weight_g,
