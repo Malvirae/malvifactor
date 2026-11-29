@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -11,6 +13,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/features/food_logger/data/barcode_scanner_utils.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/nutrition_label_scanner_screen.dart';
 
@@ -40,12 +43,17 @@ class BarcodeScannerScreen extends ConsumerStatefulWidget {
 }
 
 class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final TextEditingController _manualController = TextEditingController();
   MobileScannerController? _scannerController;
 
+  late final AnimationController _lockAnimController;
+  late final Animation<double> _lockCurveAnim;
+
   bool _isHandlingBarcode = false;
   bool _isSearching = false;
+  bool _isLocked = false;
+  bool _showSlowLookupPill = false;
   bool _torchOn = false;
   bool _startingCamera = false;
   bool _permissionGranted = false;
@@ -54,30 +62,55 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
   String? _error;
 
   DateTime? _cameraStartedAt;
-  String? _candidateCode;
-  int _candidateHits = 0;
-  DateTime? _candidateFirstSeenAt;
+  Size _cameraViewportSize = Size.zero;
+  Rect? _lockedTargetRect;
+  Timer? _slowLookupTimer;
 
-  static const int _requiredConsensusHits = 3;
-  static const Duration _autofocusWarmup = Duration(milliseconds: 350);
-  static const Duration _consensusWindow = Duration(milliseconds: 1200);
+  // Quick zoom cycle: 1× (0.0) -> 1.5× (0.25) -> 2× (0.50)
+  static const List<({String label, double scale})> _zoomSteps = [
+    (label: '1×', scale: 0.0),
+    (label: '1.5×', scale: 0.25),
+    (label: '2×', scale: 0.50),
+  ];
+  int _zoomStepIndex = 0;
 
-  bool get _useCamera =>
-      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+  // Transient tap-to-focus visual ring
+  Offset? _focusRingPosition;
+  Timer? _focusRingTimer;
+
+  static const Duration _autofocusWarmup = Duration(milliseconds: 200);
+  static const Duration _minLockDisplayDuration = Duration(milliseconds: 350);
+
+  bool get _useCamera => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+
+    _lockAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
+    _lockCurveAnim = CurvedAnimation(
+      parent: _lockAnimController,
+      curve: Curves.easeOutBack,
+    );
+
     if (_useCamera) {
       _scannerController = MobileScannerController(
         autoStart: false,
+        cameraResolution: const Size(1280, 720),
         detectionSpeed: DetectionSpeed.normal,
+        detectionTimeoutMs: 200,
+        returnImage: false,
         formats: const [
           BarcodeFormat.ean13,
           BarcodeFormat.ean8,
           BarcodeFormat.upcA,
           BarcodeFormat.upcE,
+          BarcodeFormat.code128,
+          BarcodeFormat.itf,
         ],
       );
       if (widget.isActive) {
@@ -94,9 +127,9 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
   void didUpdateWidget(covariant BarcodeScannerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_useCamera) return;
-    if (!oldWidget.isActive && widget.isActive) {
+    if (!oldWidget.isActive && widget.isActive && !_isHandlingBarcode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && widget.isActive) {
+        if (mounted && widget.isActive && !_isHandlingBarcode) {
           _initAndStartCamera();
         }
       });
@@ -121,32 +154,67 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _slowLookupTimer?.cancel();
+    _focusRingTimer?.cancel();
+    _lockAnimController.dispose();
     _manualController.dispose();
     _scannerController?.dispose();
     super.dispose();
   }
 
-  void _resetConsensus() {
-    _candidateCode = null;
-    _candidateHits = 0;
-    _candidateFirstSeenAt = null;
+  Future<void> _pauseCameraForFreeze() async {
+    final ctrl = _scannerController;
+    _cameraStartedAt = null;
+    if (ctrl == null) return;
+    try {
+      if (ctrl.value.isRunning) {
+        await ctrl.pause();
+      }
+    } catch (_) {
+      // Fallback safely if already paused/stopped.
+    }
   }
 
-  /// Strict GS1 EAN-8 / UPC-A (12) / EAN-13 digits-only & modulo-10 checksum validation.
-  bool _isValidEanUpc(String raw) {
-    final code = raw.trim();
-    if (!RegExp(r'^(\d{8}|\d{12}|\d{13})$').hasMatch(code)) {
-      return false;
+  Future<void> _stopCamera() async {
+    final ctrl = _scannerController;
+    _cameraStartedAt = null;
+    if (ctrl == null) return;
+    try {
+      if (ctrl.value.isRunning) {
+        await ctrl.stop();
+      }
+    } catch (_) {
+      // Ignore teardown errors.
     }
-    var sum = 0;
-    var weight = 3;
-    for (var i = code.length - 2; i >= 0; i--) {
-      sum += (code.codeUnitAt(i) - 48) * weight;
-      weight = weight == 3 ? 1 : 3;
+  }
+
+  Future<void> _cycleZoom() async {
+    final ctrl = _scannerController;
+    if (ctrl == null || !ctrl.value.isRunning || _isHandlingBarcode) return;
+    final nextIndex = (_zoomStepIndex + 1) % _zoomSteps.length;
+    final step = _zoomSteps[nextIndex];
+    HapticFeedback.selectionClick();
+    setState(() => _zoomStepIndex = nextIndex);
+    try {
+      if (step.scale <= 0.0) {
+        await ctrl.resetZoomScale();
+      } else {
+        await ctrl.setZoomScale(step.scale);
+      }
+    } catch (_) {
+      // Ignore on devices without zoom support.
     }
-    final expectedCheck = (10 - (sum % 10)) % 10;
-    final actualCheck = code.codeUnitAt(code.length - 1) - 48;
-    return expectedCheck == actualCheck;
+  }
+
+  void _handleTapOnCamera(TapUpDetails details) {
+    if (_isHandlingBarcode || !_permissionGranted) return;
+    _focusRingTimer?.cancel();
+    setState(() => _focusRingPosition = details.localPosition);
+    _focusRingTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) {
+        setState(() => _focusRingPosition = null);
+      }
+    });
   }
 
   void _handleBarcodeCapture(BarcodeCapture capture) {
@@ -157,48 +225,62 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       return;
     }
 
-    final validCodes = <String>[];
-    for (final barcode in capture.barcodes) {
-      final raw = barcode.rawValue?.trim();
-      if (raw != null && _isValidEanUpc(raw)) {
-        validCodes.add(raw);
-      }
-    }
-    if (validCodes.isEmpty) {
-      return;
-    }
+    final best = BarcodeScannerUtils.pickBestValidBarcode(capture.barcodes);
+    if (best == null) return;
 
-    // Prioritize EAN-13 (13 digits) over shorter codes if multiple appear in the same frame.
-    validCodes.sort((a, b) => b.length.compareTo(a.length));
-    final bestCode = validCodes.first;
+    final code = best.rawValue?.trim() ?? '';
+    if (code.isEmpty) return;
 
-    if (_candidateCode == bestCode &&
-        _candidateFirstSeenAt != null &&
-        now.difference(_candidateFirstSeenAt!) <= _consensusWindow) {
-      _candidateHits += 1;
+    _isHandlingBarcode = true;
+    HapticFeedback.mediumImpact();
+
+    // Freeze live preview immediately on the last frame (zero black flash).
+    unawaited(_pauseCameraForFreeze());
+
+    final captureSize = capture.size.width > 0 && capture.size.height > 0
+        ? capture.size
+        : (_scannerController?.value.size ?? Size.zero);
+
+    final targetRect = _cameraViewportSize.width > 0 &&
+            _cameraViewportSize.height > 0
+        ? BarcodeScannerUtils.projectBarcodeCornersToWidgetRect(
+            corners: best.corners,
+            imageSize: captureSize,
+            widgetSize: _cameraViewportSize,
+          )
+        : null;
+
+    setState(() {
+      _isLocked = true;
+      _lockedTargetRect = targetRect;
+      _error = null;
+      _focusRingPosition = null;
+    });
+
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion) {
+      _lockAnimController.value = 1.0;
     } else {
-      _candidateCode = bestCode;
-      _candidateHits = 1;
-      _candidateFirstSeenAt = now;
+      _lockAnimController.forward(from: 0.0);
     }
 
-    if (_candidateHits >= _requiredConsensusHits) {
-      _isHandlingBarcode = true;
-      _resetConsensus();
-      HapticFeedback.mediumImpact();
-      unawaited(_lookupBarcode(bestCode));
-    }
+    unawaited(_lookupBarcode(code, withLockShowcase: true));
   }
 
   Future<void> _resumeScannerAfterCancel() async {
+    _slowLookupTimer?.cancel();
     if (!mounted) return;
-    _resetConsensus();
+    _lockAnimController.stop();
+    _lockAnimController.value = 0.0;
     setState(() {
       _isHandlingBarcode = false;
       _isSearching = false;
+      _isLocked = false;
+      _lockedTargetRect = null;
+      _showSlowLookupPill = false;
     });
     if (_useCamera && widget.isActive) {
-      await Future<void>.delayed(const Duration(milliseconds: 220));
+      await Future<void>.delayed(const Duration(milliseconds: 180));
       if (mounted && widget.isActive && !_isHandlingBarcode) {
         await _initAndStartCamera();
       }
@@ -208,7 +290,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
   Future<void> _openManualBarcodeDialog() async {
     if (_isHandlingBarcode || _isSearching) return;
     _isHandlingBarcode = true;
-    await _stopCamera();
+    await _pauseCameraForFreeze();
     if (!mounted) return;
 
     final ctrl = TextEditingController();
@@ -216,14 +298,15 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('Saisir le code-barres'),
+        title: const Text('Saisir un code'),
         content: TextField(
           controller: ctrl,
           autofocus: true,
           keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           style: AppTheme.numericStyle(fontSize: 16),
           decoration: const InputDecoration(
-            labelText: 'Code EAN / UPC',
+            labelText: 'Code EAN-8 / EAN-13 / UPC',
             hintText: '3017620422003',
           ),
           onSubmitted: (value) => Navigator.of(ctx).pop(value.trim()),
@@ -244,23 +327,9 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
 
     if (!mounted) return;
     if (entered != null && entered.isNotEmpty) {
-      await _lookupBarcode(entered);
+      await _lookupBarcode(entered, withLockShowcase: false);
     } else {
       await _resumeScannerAfterCancel();
-    }
-  }
-
-  Future<void> _stopCamera() async {
-    final ctrl = _scannerController;
-    _cameraStartedAt = null;
-    _resetConsensus();
-    if (ctrl == null) return;
-    try {
-      if (ctrl.value.isRunning) {
-        await ctrl.stop();
-      }
-    } catch (_) {
-      // Ignore stop errors during teardown/backgrounding.
     }
   }
 
@@ -310,15 +379,20 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
         _permanentlyDenied = false;
       });
 
-      // Wait briefly for the system permission dialog to close and surface to attach.
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-      if (!mounted || !widget.isActive) return;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (!mounted || !widget.isActive || _isHandlingBarcode) return;
 
       if (!ctrl.value.isRunning) {
         await ctrl.start();
       }
+      if (!mounted) return;
+
+      // Re-apply selected zoom level cleanly after camera start.
+      final activeZoom = _zoomSteps[_zoomStepIndex].scale;
+      if (activeZoom > 0.0) {
+        unawaited(ctrl.setZoomScale(activeZoom).catchError((_) {}));
+      }
       _cameraStartedAt = DateTime.now();
-      _resetConsensus();
     } on MobileScannerException catch (e) {
       if (!mounted) return;
       final details = e.errorDetails?.message;
@@ -342,52 +416,92 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     await _initAndStartCamera();
   }
 
-  Future<void> _lookupBarcode(String barcode) async {
+  Future<void> _lookupBarcode(
+    String barcode, {
+    required bool withLockShowcase,
+  }) async {
     final clean = barcode.trim();
     if (clean.isEmpty || _isSearching) return;
 
     _isHandlingBarcode = true;
-    await _stopCamera();
+    if (!withLockShowcase) {
+      await _pauseCameraForFreeze();
+    }
     if (!mounted) return;
 
+    _slowLookupTimer?.cancel();
     setState(() {
       _isSearching = true;
       _error = null;
+      _showSlowLookupPill = !withLockShowcase;
     });
 
-    try {
-      final food =
-          await ref.read(foodRepositoryProvider).getFoodByBarcode(clean);
-      if (!mounted) return;
-      Navigator.of(context).pop<BarcodeScanResult>(
-        BarcodeScanResult(food: food, isNewlyCreated: false),
-      );
-    } on DioException catch (e) {
-      if (!mounted) return;
-      if (e.response?.statusCode == 404) {
-        // Keep _isHandlingBarcode = true and camera stopped while dialog/form run.
-        setState(() => _isSearching = false);
-        await _handleNotFound(clean);
-        return;
-      }
-      final detail = e.response?.data is Map<String, dynamic>
-          ? (e.response?.data['detail'] as String?)
-          : null;
-      setState(() {
-        _isSearching = false;
-        _error = detail ?? 'Produit introuvable pour le code $clean';
+    if (withLockShowcase) {
+      _slowLookupTimer = Timer(_minLockDisplayDuration, () {
+        if (mounted && _isSearching) {
+          setState(() => _showSlowLookupPill = true);
+        }
       });
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
-      await _resumeScannerAfterCancel();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _isSearching = false;
-        _error = 'Erreur lors de la recherche du code-barres';
-      });
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
-      await _resumeScannerAfterCancel();
     }
+
+    FoodModel? foundFood;
+    Object? lookupError;
+
+    final lookupFuture = ref
+        .read(foodRepositoryProvider)
+        .getFoodByBarcode(clean)
+        .then<void>((food) {
+          foundFood = food;
+        })
+        .catchError((Object err) {
+          lookupError = err;
+        });
+
+    if (withLockShowcase) {
+      await Future.wait<void>([
+        lookupFuture,
+        Future<void>.delayed(_minLockDisplayDuration),
+      ]);
+    } else {
+      await lookupFuture;
+    }
+
+    _slowLookupTimer?.cancel();
+    if (!mounted) return;
+
+    if (foundFood != null) {
+      Navigator.of(context).pop<BarcodeScanResult>(
+        BarcodeScanResult(food: foundFood!, isNewlyCreated: false),
+      );
+      return;
+    }
+
+    final err = lookupError;
+    if (err is DioException && err.response?.statusCode == 404) {
+      setState(() {
+        _isSearching = false;
+        _showSlowLookupPill = false;
+      });
+      await _handleNotFound(clean);
+      return;
+    }
+
+    String errorMessage = 'Erreur lors de la recherche du code-barres';
+    if (err is DioException) {
+      final data = err.response?.data;
+      final detail = data is Map<String, dynamic>
+          ? (data['detail'] as String?)
+          : null;
+      errorMessage = detail ?? 'Produit introuvable pour le code $clean';
+    }
+
+    setState(() {
+      _isSearching = false;
+      _showSlowLookupPill = false;
+      _error = errorMessage;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await _resumeScannerAfterCancel();
   }
 
   Future<void> _handleNotFound(String barcode) async {
@@ -452,11 +566,47 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
 
   @override
   Widget build(BuildContext context) {
+    final cameraControlsActive =
+        _useCamera && _permissionGranted && _cameraError == null;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Scanner un code-barres'),
         actions: [
-          if (_useCamera && _permissionGranted && _cameraError == null)
+          if (cameraControlsActive) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: InkWell(
+                onTap: _cycleZoom,
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: _zoomStepIndex > 0
+                        ? AppColors.calories.withValues(alpha: 0.18)
+                        : AppColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: _zoomStepIndex > 0
+                          ? AppColors.calories
+                          : AppColors.border,
+                    ),
+                  ),
+                  child: Text(
+                    _zoomSteps[_zoomStepIndex].label,
+                    style: AppTheme.numericStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: _zoomStepIndex > 0
+                          ? AppColors.calories
+                          : AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
             IconButton(
               tooltip: 'Flash',
               onPressed: () {
@@ -465,8 +615,10 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
               },
               icon: Icon(
                 _torchOn ? LucideIcons.flashlightOff : LucideIcons.flashlight,
+                color: _torchOn ? AppColors.fat : null,
               ),
             ),
+          ],
         ],
       ),
       body: _useCamera ? _buildCameraView() : _buildManualView(),
@@ -562,79 +714,180 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final winWidth = constraints.maxWidth * 0.85;
-        const winHeight = 148.0;
-        final centerY = constraints.maxHeight * 0.46;
-        final scanWindow = Rect.fromCenter(
-          center: Offset(constraints.maxWidth / 2, centerY),
-          width: winWidth,
-          height: winHeight,
+        final viewport = constraints.biggest;
+        _cameraViewportSize = viewport;
+
+        final idleRect = BarcodeScannerUtils.defaultIdleReticleRect(viewport);
+        final targetRect =
+            _lockedTargetRect ?? BarcodeScannerUtils.fallbackLockedRect(viewport);
+
+        final slowPillTop = math.min(
+          targetRect.bottom + 14.0,
+          viewport.height - 96.0,
         );
 
         return Stack(
+          fit: StackFit.expand,
           children: [
-            MobileScanner(
-              controller: _scannerController,
-              scanWindow: scanWindow,
-              errorBuilder: (context, error, _) {
-                final details = error.errorDetails?.message;
-                final isDenied =
-                    error.errorCode == MobileScannerErrorCode.permissionDenied;
-                return _buildCameraErrorPanel(
-                  message:
-                      'Erreur scanner (${error.errorCode.name})${details != null && details.isNotEmpty ? ' : $details' : ''}',
-                  showSettings: isDenied || _permanentlyDenied,
-                );
-              },
-              onDetect: _handleBarcodeCapture,
-            ),
-            Positioned.fromRect(
-              rect: scanWindow,
-              child: IgnorePointer(
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: AppColors.calories, width: 2.5),
-                    color: AppColors.calories.withValues(alpha: 0.05),
-                  ),
-                ),
+            // Full-screen scanning (NO scanWindow) so giant Lidl & vertical barcodes are never clipped.
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTapUp: _handleTapOnCamera,
+              child: MobileScanner(
+                controller: _scannerController,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, _) {
+                  final details = error.errorDetails?.message;
+                  final isDenied =
+                      error.errorCode == MobileScannerErrorCode.permissionDenied;
+                  return _buildCameraErrorPanel(
+                    message:
+                        'Erreur scanner (${error.errorCode.name})${details != null && details.isNotEmpty ? ' : $details' : ''}',
+                    showSettings: isDenied || _permanentlyDenied,
+                  );
+                },
+                onDetect: _handleBarcodeCapture,
               ),
             ),
-            Positioned(
-              left: 24,
-              right: 24,
-              top: scanWindow.bottom + 14,
-              child: IgnorePointer(
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 7,
+
+            // Animated 4-corner MacroFactor-style lock overlay (purely visual, non-blocking).
+            IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _lockAnimController,
+                builder: (context, _) {
+                  final rawT = _isLocked ? _lockAnimController.value : 0.0;
+                  final curvedT = _isLocked ? _lockCurveAnim.value : 0.0;
+                  return CustomPaint(
+                    size: viewport,
+                    painter: _BarcodeLockOverlayPainter(
+                      idleRect: idleRect,
+                      targetRect: targetRect,
+                      curvedProgress: curvedT,
+                      linearProgress: rawT,
                     ),
-                    decoration: BoxDecoration(
-                      color: AppColors.background.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(999),
+                  );
+                },
+              ),
+            ),
+
+            // Subtle tap-to-focus visual ring.
+            if (_focusRingPosition != null)
+              Positioned(
+                left: _focusRingPosition!.dx - 28,
+                top: _focusRingPosition!.dy - 28,
+                child: IgnorePointer(
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey<Offset>(_focusRingPosition!),
+                    tween: Tween<double>(begin: 1.25, end: 0.92),
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, scale, child) => Transform.scale(
+                      scale: scale,
+                      child: child,
                     ),
-                    child: const Text(
-                      'Maintenez le code-barres bien à plat dans le cadre',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AppColors.calories.withValues(alpha: 0.85),
+                          width: 1.8,
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
+
+            // Subtle guidance pill while searching (hidden once locked).
+            if (!_isLocked)
+              Positioned(
+                left: 24,
+                right: 24,
+                top: idleRect.bottom + 14,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.background.withValues(alpha: 0.68),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Text(
+                        'Placez un code-barres n’importe où dans l’image',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+            // Discreet slow-lookup pill directly below the locked barcode frame (> 350 ms).
+            if (_showSlowLookupPill)
+              Positioned(
+                left: 20,
+                right: 20,
+                top: slowPillTop,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: AppColors.calories.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppColors.calories,
+                            ),
+                          ),
+                          SizedBox(width: 9),
+                          Text(
+                            'Recherche du produit...',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+            // Discreet bottom manual entry button.
             Positioned(
               left: 20,
               right: 20,
               bottom: _error != null ? 92 : 28,
               child: Center(
                 child: TextButton.icon(
-                  onPressed: _isSearching ? null : _openManualBarcodeDialog,
+                  onPressed: (_isSearching || _isHandlingBarcode)
+                      ? null
+                      : _openManualBarcodeDialog,
                   style: TextButton.styleFrom(
                     backgroundColor: AppColors.surface.withValues(alpha: 0.88),
                     foregroundColor: AppColors.textPrimary,
@@ -649,19 +902,13 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
                   ),
                   icon: const Icon(LucideIcons.keyboard, size: 16),
                   label: const Text(
-                    'Saisir le code',
+                    'Saisir un code',
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
             ),
-            if (_isSearching)
-              Container(
-                color: AppColors.background.withValues(alpha: 0.7),
-                child: const Center(
-                  child: CircularProgressIndicator(color: AppColors.calories),
-                ),
-              ),
+
             if (_error != null)
               Positioned(
                 left: 20,
@@ -711,7 +958,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'La caméra est disponible sur Android/iOS. Sur PC ou Web, saisissez un code EAN (ex. 3017620422003).',
+                    'La caméra est disponible sur Android/iOS. Sur PC ou Web, saisissez un code EAN-8 ou EAN-13 (ex. 3017620422003).',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 13,
@@ -722,13 +969,15 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
                   TextField(
                     controller: _manualController,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     style: AppTheme.numericStyle(fontSize: 16),
                     decoration: const InputDecoration(
                       labelText: 'Code-barres EAN',
                       hintText: '3017620422003',
                       prefixIcon: Icon(Icons.qr_code_scanner_rounded),
                     ),
-                    onSubmitted: _lookupBarcode,
+                    onSubmitted: (val) =>
+                        _lookupBarcode(val, withLockShowcase: false),
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
@@ -744,7 +993,10 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
                   ElevatedButton(
                     onPressed: (_isSearching || _isHandlingBarcode)
                         ? null
-                        : () => _lookupBarcode(_manualController.text),
+                        : () => _lookupBarcode(
+                              _manualController.text,
+                              withLockShowcase: false,
+                            ),
                     child: _isSearching
                         ? const SizedBox(
                             height: 18,
@@ -763,5 +1015,121 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
         ),
       ),
     );
+  }
+}
+
+class _BarcodeLockOverlayPainter extends CustomPainter {
+  const _BarcodeLockOverlayPainter({
+    required this.idleRect,
+    required this.targetRect,
+    required this.curvedProgress,
+    required this.linearProgress,
+  });
+
+  final Rect idleRect;
+  final Rect targetRect;
+  final double curvedProgress;
+  final double linearProgress;
+
+  // Global MalviFactor gauge colors:
+  // Top-Left: Calories (#38BDF8), Top-Right: Protein (#FB923C),
+  // Bottom-Right: Fat (#FACC15), Bottom-Left: Carbs (#4ADE80).
+  static const Color _tlColor = AppColors.calories;
+  static const Color _trColor = AppColors.protein;
+  static const Color _brColor = AppColors.fat;
+  static const Color _blColor = AppColors.carbs;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final tClamped = linearProgress.clamp(0.0, 1.0);
+    final rawRect = Rect.lerp(idleRect, targetRect, curvedProgress) ?? idleRect;
+    final rect = Rect.fromLTRB(
+      rawRect.left.clamp(6.0, math.max(6.0, size.width - 26.0)),
+      rawRect.top.clamp(6.0, math.max(6.0, size.height - 26.0)),
+      rawRect.right.clamp(26.0, size.width - 6.0),
+      rawRect.bottom.clamp(26.0, size.height - 6.0),
+    );
+
+    final cornerRadius = math.min(14.0, math.min(rect.width, rect.height) * 0.25);
+
+    // 1. Cutout dark veil outside the reticle (0.20 idle -> 0.55 locked).
+    final maskOpacity = lerpDouble(0.20, 0.55, tClamped)!;
+    final fullScreen = Path()..addRect(Offset.zero & size);
+    final hole = Path()
+      ..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(cornerRadius)));
+    final maskPath = Path.combine(PathOperation.difference, fullScreen, hole);
+    canvas.drawPath(
+      maskPath,
+      Paint()..color = Colors.black.withValues(alpha: maskOpacity),
+    );
+
+    // 2. Four rounded L-brackets in the 4 gauge colors.
+    final strokeWidth = lerpDouble(3.5, 4.5, tClamped)!;
+    final armLen = math.min(
+      28.0,
+      math.min(rect.width, rect.height) * 0.36,
+    );
+    final r = math.min(cornerRadius, armLen * 0.55);
+
+    void drawBracket(Path path, Color color) {
+      if (tClamped > 0.05) {
+        final glowPaint = Paint()
+          ..color = color.withValues(alpha: 0.48 * tClamped)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth + 3.5
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 6.0 * tClamped);
+        canvas.drawPath(path, glowPaint);
+      }
+      final paint = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      canvas.drawPath(path, paint);
+    }
+
+    // Top-Left (#38BDF8)
+    final tl = Path()
+      ..moveTo(rect.left, rect.top + armLen)
+      ..lineTo(rect.left, rect.top + r)
+      ..quadraticBezierTo(rect.left, rect.top, rect.left + r, rect.top)
+      ..lineTo(rect.left + armLen, rect.top);
+    drawBracket(tl, _tlColor);
+
+    // Top-Right (#FB923C)
+    final tr = Path()
+      ..moveTo(rect.right - armLen, rect.top)
+      ..lineTo(rect.right - r, rect.top)
+      ..quadraticBezierTo(rect.right, rect.top, rect.right, rect.top + r)
+      ..lineTo(rect.right, rect.top + armLen);
+    drawBracket(tr, _trColor);
+
+    // Bottom-Right (#FACC15)
+    final br = Path()
+      ..moveTo(rect.right, rect.bottom - armLen)
+      ..lineTo(rect.right, rect.bottom - r)
+      ..quadraticBezierTo(
+          rect.right, rect.bottom, rect.right - r, rect.bottom)
+      ..lineTo(rect.right - armLen, rect.bottom);
+    drawBracket(br, _brColor);
+
+    // Bottom-Left (#4ADE80)
+    final bl = Path()
+      ..moveTo(rect.left + armLen, rect.bottom)
+      ..lineTo(rect.left + r, rect.bottom)
+      ..quadraticBezierTo(rect.left, rect.bottom, rect.left, rect.bottom - r)
+      ..lineTo(rect.left, rect.bottom - armLen);
+    drawBracket(bl, _blColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _BarcodeLockOverlayPainter oldDelegate) {
+    return oldDelegate.idleRect != idleRect ||
+        oldDelegate.targetRect != targetRect ||
+        oldDelegate.curvedProgress != curvedProgress ||
+        oldDelegate.linearProgress != linearProgress;
   }
 }
