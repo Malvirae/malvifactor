@@ -22,9 +22,14 @@ from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.timezone import local_now, local_today
-from app.models.food import Food, FoodSource, Recipe
+from app.models.food import Food, FoodSource, Recipe, RecipeIngredient
 from app.models.tracking import FoodLog
 from app.models.user import User
+from app.services.access_control import (
+    can_access_food,
+    can_access_recipe,
+    can_manage_custom_food,
+)
 from app.schemas.food import (
     FoodCreate,
     FoodCustomizeRequest,
@@ -63,10 +68,38 @@ from app.services.serving_parser import normalize_serving_input
 router = APIRouter(prefix="/foods", tags=["foods"])
 
 
-def _visibility_filter(user_id: UUID):
+def _custom_household_filter(user: User):
+    """Match custom foods belonging strictly to the current user's household."""
+    if user.household_id is not None:
+        return and_(
+            Food.source == FoodSource.CUSTOM,
+            Food.household_id == user.household_id,
+        )
+    return and_(
+        Food.source == FoodSource.CUSTOM,
+        Food.household_id.is_(None),
+        Food.created_by_user_id == user.id,
+    )
+
+
+def _visibility_filter(user: User):
+    """3-tier visibility: global catalog (Ciqual/OFF, household_id IS NULL) + household custom foods."""
     return or_(
-        Food.created_by_user_id.is_(None),
-        Food.created_by_user_id == user_id,
+        and_(
+            Food.source != FoodSource.CUSTOM,
+            Food.household_id.is_(None),
+        ),
+        _custom_household_filter(user),
+    )
+
+
+def _recipe_visibility_filter(user: User):
+    """Strict household isolation for recipes."""
+    if user.household_id is not None:
+        return Recipe.household_id == user.household_id
+    return and_(
+        Recipe.household_id.is_(None),
+        Recipe.created_by_user_id == user.id,
     )
 
 
@@ -259,7 +292,7 @@ async def get_food_suggestions(
     foods_map: dict[UUID, Food] = {}
     if food_ids:
         f_res = await db.execute(
-            select(Food).where(Food.id.in_(food_ids), _visibility_filter(current_user.id))
+            select(Food).where(Food.id.in_(food_ids), _visibility_filter(current_user))
         )
         foods_map = {f.id: f for f in f_res.scalars().all()}
 
@@ -268,10 +301,7 @@ async def get_food_suggestions(
         r_res = await db.execute(
             select(Recipe).where(
                 Recipe.id.in_(recipe_ids),
-                or_(
-                    Recipe.created_by_user_id == current_user.id,
-                    Recipe.is_shared.is_(True),
-                ),
+                _recipe_visibility_filter(current_user),
             )
         )
         recipes_map = {r.id: r for r in r_res.scalars().all()}
@@ -423,7 +453,7 @@ async def search_foods(
 ) -> list[FoodResponse]:
     """Search Ciqual, custom foods, recipes, and OpenFoodFacts using multi-token accent-insensitive matching."""
     query_text = q.strip()
-    visibility = _visibility_filter(current_user.id)
+    visibility = _visibility_filter(current_user)
 
     if not query_text:
         recent_ids_result = await db.execute(
@@ -472,13 +502,7 @@ async def search_foods(
         for token in tokens
     ]
     custom_priority = case(
-        (
-            and_(
-                Food.source == FoodSource.CUSTOM,
-                Food.created_by_user_id == current_user.id,
-            ),
-            0,
-        ),
+        (_custom_household_filter(current_user), 0),
         else_=1,
     )
     local_stmt = (
@@ -494,7 +518,7 @@ async def search_foods(
     local_res = await db.execute(local_stmt)
     local_foods = list(local_res.scalars().all())
 
-    # 2. Local accessible Recipes search
+    # 2. Local household Recipes search
     recipe_filters = [
         or_(
             func.unaccent(Recipe.name).ilike(f"%{token}%"),
@@ -505,10 +529,7 @@ async def search_foods(
     recipe_stmt = (
         select(Recipe)
         .where(
-            or_(
-                Recipe.created_by_user_id == current_user.id,
-                Recipe.is_shared.is_(True),
-            ),
+            _recipe_visibility_filter(current_user),
             and_(*recipe_filters),
         )
         .order_by(Recipe.name.asc())
@@ -623,7 +644,13 @@ async def search_foods(
         name_matches = sum(1 for t in tokens if t in norm_name)
         score += name_matches * 8.0
 
-        if food.source == FoodSource.CUSTOM and food.created_by_user_id == current_user.id:
+        if food.source == FoodSource.CUSTOM and can_manage_custom_food(
+            food_source=food.source.value,
+            food_household_id=food.household_id,
+            food_created_by_user_id=food.created_by_user_id,
+            user_household_id=current_user.household_id,
+            user_id=current_user.id,
+        ):
             score += 22.0
         elif food.source == FoodSource.CIQUAL and name_matches == len(tokens):
             score += 14.0
@@ -881,7 +908,13 @@ async def search_foods_grouped(
         for (kind, _uid), (log, cnt, last_dt) in seen_history.items():
             if kind == "food" and log.food is not None:
                 f = log.food
-                if f.created_by_user_id is not None and f.created_by_user_id != current_user.id:
+                if not can_access_food(
+                    food_source=f.source.value,
+                    food_household_id=f.household_id,
+                    food_created_by_user_id=f.created_by_user_id,
+                    user_household_id=current_user.household_id,
+                    user_id=current_user.id,
+                ):
                     continue
                 n_name = normalize_search_text(f.name)
                 n_extra = f"{normalize_search_text(f.brand)} {normalize_search_text(f.stores)}".strip()
@@ -895,7 +928,12 @@ async def search_foods_grouped(
                 scored_history.append((score, last_dt, n_name, item))
             elif kind == "recipe" and log.recipe is not None:
                 r = log.recipe
-                if r.created_by_user_id != current_user.id and not r.is_shared:
+                if not can_access_recipe(
+                    recipe_household_id=r.household_id,
+                    recipe_created_by_user_id=r.created_by_user_id,
+                    user_household_id=current_user.household_id,
+                    user_id=current_user.id,
+                ):
                     continue
                 n_name = normalize_search_text(r.name)
                 n_extra = normalize_search_text(r.description)
@@ -943,7 +981,7 @@ async def search_foods_grouped(
             items=[x[3] for x in scored_history[:limit_per_group]],
         )
 
-        # 2. Custom foods & Recipes (owned / shared)
+        # 2. Custom foods & Recipes (strictly scoped to current user's household)
         food_token_filters = [
             or_(
                 func.unaccent(Food.name).ilike(f"%{token}%"),
@@ -955,8 +993,7 @@ async def search_foods_grouped(
         custom_foods_res = await db.execute(
             select(Food)
             .where(
-                Food.source == FoodSource.CUSTOM,
-                Food.created_by_user_id == current_user.id,
+                _custom_household_filter(current_user),
                 and_(*food_token_filters),
             )
             .order_by(Food.name.asc())
@@ -974,10 +1011,7 @@ async def search_foods_grouped(
         recipes_res = await db.execute(
             select(Recipe)
             .where(
-                or_(
-                    Recipe.created_by_user_id == current_user.id,
-                    Recipe.is_shared.is_(True),
-                ),
+                _recipe_visibility_filter(current_user),
                 and_(*recipe_token_filters),
             )
             .order_by(Recipe.name.asc())
@@ -1026,11 +1060,12 @@ async def search_foods_grouped(
             items=[x[2] for x in scored_custom[:limit_per_group]],
         )
 
-        # 3. Common (official Ciqual foods)
+        # 3. Common (official Ciqual foods, global household_id IS NULL)
         common_res = await db.execute(
             select(Food)
             .where(
                 Food.source == FoodSource.CIQUAL,
+                Food.household_id.is_(None),
                 and_(*food_token_filters),
             )
             .order_by(func.similarity(Food.name, query_text).desc(), Food.name.asc())
@@ -1074,6 +1109,7 @@ async def search_foods_grouped(
             select(Food)
             .where(
                 Food.source == FoodSource.OFF,
+                Food.household_id.is_(None),
                 and_(*off_token_filters),
             )
             .order_by(func.similarity(Food.name, query_text).desc(), Food.name.asc())
@@ -1157,13 +1193,10 @@ async def list_custom_foods(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[Food]:
-    """List all custom foods created by the current user, sorted by name."""
+    """List all custom foods belonging strictly to the current user's household."""
     stmt = (
         select(Food)
-        .where(
-            Food.source == FoodSource.CUSTOM,
-            Food.created_by_user_id == current_user.id,
-        )
+        .where(_custom_household_filter(current_user))
         .order_by(Food.name.asc())
     )
     result = await db.execute(stmt)
@@ -1351,17 +1384,23 @@ async def get_food_by_barcode(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Food:
-    """Lookup food by EAN barcode prioritizing the user's custom food over OFF."""
-    return await get_or_fetch_food_by_barcode(db, barcode, user_id=current_user.id)
+    """Lookup food by EAN barcode prioritizing the household's custom food over global OFF."""
+    return await get_or_fetch_food_by_barcode(
+        db,
+        barcode,
+        household_id=current_user.household_id,
+        user_id=current_user.id,
+    )
 
 
 @router.post("", response_model=FoodResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/custom", response_model=FoodResponse, status_code=status.HTTP_201_CREATED)
 async def create_custom_food(
     payload: FoodCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Food:
-    """Create or upsert (by barcode) a custom food owned by the current user."""
+    """Create or upsert (by barcode) a custom food scoped to the current user's household."""
     clean_ext = payload.external_id.strip().replace(" ", "") if payload.external_id else None
     try:
         norm_serving_g, norm_serving_label = normalize_serving_input(
@@ -1377,8 +1416,7 @@ async def create_custom_food(
         existing_res = await db.execute(
             select(Food)
             .where(
-                Food.source == FoodSource.CUSTOM,
-                Food.created_by_user_id == current_user.id,
+                _custom_household_filter(current_user),
                 Food.external_id == clean_ext,
             )
             .limit(1)
@@ -1413,6 +1451,7 @@ async def create_custom_food(
         carbs_per_100g=payload.carbs_per_100g,
         fiber_per_100g=payload.fiber_per_100g,
         created_by_user_id=current_user.id,
+        household_id=current_user.household_id,
     )
     db.add(food)
     await db.commit()
@@ -1432,10 +1471,16 @@ async def _get_owned_custom_food(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Aliment introuvable",
         )
-    if food.source != FoodSource.CUSTOM or food.created_by_user_id != user.id:
+    if not can_manage_custom_food(
+        food_source=food.source.value,
+        food_household_id=food.household_id,
+        food_created_by_user_id=food.created_by_user_id,
+        user_household_id=user.household_id,
+        user_id=user.id,
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Seuls vos aliments personnalisés peuvent être modifiés ou supprimés",
+            detail="Seuls les aliments personnalisés de votre foyer peuvent être modifiés ou supprimés",
         )
     return food
 
@@ -1447,7 +1492,7 @@ async def update_food_serving(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Food:
-    """Set, update, or clear the default serving size and label on any accessible food."""
+    """Set, update, or clear the default serving size and label on an accessible food."""
     result = await db.execute(select(Food).where(Food.id == food_id))
     food = result.scalar_one_or_none()
     if food is None:
@@ -1455,13 +1500,16 @@ async def update_food_serving(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Aliment introuvable",
         )
-    if (
-        food.created_by_user_id is not None
-        and food.created_by_user_id != current_user.id
+    if not can_access_food(
+        food_source=food.source.value,
+        food_household_id=food.household_id,
+        food_created_by_user_id=food.created_by_user_id,
+        user_household_id=current_user.household_id,
+        user_id=current_user.id,
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Accès refusé à cet aliment privé",
+            detail="Accès refusé à cet aliment d'un autre foyer",
         )
 
     try:
@@ -1531,8 +1579,18 @@ async def delete_custom_food(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Delete a custom food owned by the current user."""
+    """Delete a custom food belonging to the current user's household."""
     food = await _get_owned_custom_food(db, food_id, current_user)
+    used_in_recipe_res = await db.execute(
+        select(RecipeIngredient.id)
+        .where(RecipeIngredient.food_id == food.id)
+        .limit(1)
+    )
+    if used_in_recipe_res.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cet aliment est utilisé dans une recette du foyer. Retirez-le d'abord de la recette.",
+        )
     await db.delete(food)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -1545,7 +1603,7 @@ async def customize_food(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Food:
-    """Update a custom food or create a custom override preserving external_id."""
+    """Update a household custom food or create a household custom override preserving external_id."""
     result = await db.execute(select(Food).where(Food.id == food_id))
     food = result.scalar_one_or_none()
     if food is None:
@@ -1554,7 +1612,18 @@ async def customize_food(
             detail="Aliment introuvable",
         )
 
-    if food.source == FoodSource.CUSTOM and food.created_by_user_id == current_user.id:
+    if food.source == FoodSource.CUSTOM:
+        if not can_manage_custom_food(
+            food_source=food.source.value,
+            food_household_id=food.household_id,
+            food_created_by_user_id=food.created_by_user_id,
+            user_household_id=current_user.household_id,
+            user_id=current_user.id,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Accès refusé à cet aliment d'un autre foyer",
+            )
         updates = payload.model_dump(exclude_unset=True)
         serving_touched = "serving_size_g" in updates or "serving_label" in updates
         for field, value in updates.items():
@@ -1614,8 +1683,7 @@ async def customize_food(
         existing_res = await db.execute(
             select(Food)
             .where(
-                Food.source == FoodSource.CUSTOM,
-                Food.created_by_user_id == current_user.id,
+                _custom_household_filter(current_user),
                 Food.external_id == clean_ext,
             )
             .limit(1)
@@ -1686,6 +1754,7 @@ async def customize_food(
             else food.fiber_per_100g
         ),
         created_by_user_id=current_user.id,
+        household_id=current_user.household_id,
     )
     db.add(customized)
     await db.commit()

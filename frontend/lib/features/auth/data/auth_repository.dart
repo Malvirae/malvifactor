@@ -11,7 +11,10 @@ class UserModel {
     required this.email,
     required this.username,
     required this.displayName,
+    this.isAdmin = false,
     required this.isActive,
+    this.householdId,
+    this.householdName,
     required this.createdAt,
   });
 
@@ -19,7 +22,10 @@ class UserModel {
   final String email;
   final String username;
   final String displayName;
+  final bool isAdmin;
   final bool isActive;
+  final int? householdId;
+  final String? householdName;
   final DateTime createdAt;
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
@@ -28,7 +34,10 @@ class UserModel {
       email: json['email'] as String,
       username: json['username'] as String,
       displayName: json['display_name'] as String,
+      isAdmin: (json['is_admin'] as bool?) ?? false,
       isActive: json['is_active'] as bool,
+      householdId: (json['household_id'] as num?)?.toInt(),
+      householdName: json['household_name'] as String?,
       createdAt: DateTime.parse(json['created_at'] as String),
     );
   }
@@ -67,6 +76,53 @@ class AuthRepository {
     );
 
     return fetchCurrentUser();
+  }
+
+  Future<UserModel> register({
+    required String username,
+    String? email,
+    String? displayName,
+    required String password,
+  }) async {
+    final cleanEmail = email?.trim();
+    final cleanDisplay = displayName?.trim();
+    final payload = <String, dynamic>{
+      'username': username.trim(),
+      if (cleanEmail != null && cleanEmail.isNotEmpty) 'email': cleanEmail,
+      if (cleanDisplay != null && cleanDisplay.isNotEmpty)
+        'display_name': cleanDisplay,
+      'password': password,
+    };
+
+    final response = await dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/register',
+      data: payload,
+      options: Options(extra: const {'skipAuth': true}),
+    );
+
+    final data = response.data!;
+    await storage.write(
+      key: accessTokenStorageKey,
+      value: data['access_token'] as String,
+    );
+    await storage.write(
+      key: refreshTokenStorageKey,
+      value: data['refresh_token'] as String,
+    );
+
+    return fetchCurrentUser();
+  }
+
+  Future<bool> fetchPublicRegistrationAllowed() async {
+    try {
+      final response = await dio.get<Map<String, dynamic>>(
+        '/api/v1/auth/registration-status',
+        options: Options(extra: const {'skipAuth': true}),
+      );
+      return (response.data?['allow_public_registration'] as bool?) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<UserModel> fetchCurrentUser() async {

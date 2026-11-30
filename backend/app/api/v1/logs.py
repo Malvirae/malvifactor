@@ -13,6 +13,7 @@ from app.core.timezone import local_today
 from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import FoodLog
 from app.models.user import User
+from app.services.access_control import can_access_food, can_access_recipe
 from app.services.tdee_engine import get_targets_for_date, refresh_profile_daily_tdee
 from app.schemas.logs import (
     DayLogsResponse,
@@ -192,13 +193,16 @@ async def create_food_log(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Aliment introuvable",
             )
-        if (
-            food.created_by_user_id is not None
-            and food.created_by_user_id != current_user.id
+        if not can_access_food(
+            food_source=food.source.value,
+            food_household_id=food.household_id,
+            food_created_by_user_id=food.created_by_user_id,
+            user_household_id=current_user.household_id,
+            user_id=current_user.id,
         ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Accès refusé à cet aliment privé",
+                detail="Accès refusé à cet aliment d'un autre foyer",
             )
         qty = payload.quantity_g or 100.0
         factor = qty / 100.0
@@ -214,10 +218,15 @@ async def create_food_log(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Recette introuvable",
             )
-        if recipe.created_by_user_id != current_user.id and not recipe.is_shared:
+        if not can_access_recipe(
+            recipe_household_id=recipe.household_id,
+            recipe_created_by_user_id=recipe.created_by_user_id,
+            user_household_id=current_user.household_id,
+            user_id=current_user.id,
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Accès refusé à cette recette privée",
+                detail="Accès refusé à cette recette d'un autre foyer",
             )
         qty = payload.quantity_g or 100.0
         factor = qty / 100.0
@@ -279,10 +288,16 @@ async def batch_create_food_logs(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Aliment introuvable",
                 )
-            if f.created_by_user_id is not None and f.created_by_user_id != current_user.id:
+            if not can_access_food(
+                food_source=f.source.value,
+                food_household_id=f.household_id,
+                food_created_by_user_id=f.created_by_user_id,
+                user_household_id=current_user.household_id,
+                user_id=current_user.id,
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Accès refusé à cet aliment privé",
+                    detail="Accès refusé à cet aliment d'un autre foyer",
                 )
 
     recipes_map: dict[UUID, Recipe] = {}
@@ -296,10 +311,15 @@ async def batch_create_food_logs(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Recette introuvable",
                 )
-            if r.created_by_user_id != current_user.id and not r.is_shared:
+            if not can_access_recipe(
+                recipe_household_id=r.household_id,
+                recipe_created_by_user_id=r.created_by_user_id,
+                user_household_id=current_user.household_id,
+                user_id=current_user.id,
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Accès refusé à cette recette privée",
+                    detail="Accès refusé à cette recette d'un autre foyer",
                 )
 
     created_logs: list[FoodLog] = []
@@ -423,6 +443,17 @@ async def update_food_log(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Aliment introuvable",
+            )
+        if not can_access_food(
+            food_source=food.source.value,
+            food_household_id=food.household_id,
+            food_created_by_user_id=food.created_by_user_id,
+            user_household_id=current_user.household_id,
+            user_id=current_user.id,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Accès refusé à cet aliment d'un autre foyer",
             )
         log.food_id = payload.food_id
         log.recipe_id = None

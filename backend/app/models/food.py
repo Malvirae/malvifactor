@@ -8,6 +8,7 @@ from sqlalchemy import (
     Enum as SAEnum,
     Float,
     ForeignKey,
+    Integer,
     String,
     Text,
     func,
@@ -64,13 +65,19 @@ class Food(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    household_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("households.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
 
 class Recipe(Base):
-    """Composite recipe shared between the two couple accounts by default."""
+    """Composite recipe scoped strictly to a household."""
 
     __tablename__ = "recipes"
 
@@ -91,6 +98,12 @@ class Recipe(Base):
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    household_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("households.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     is_shared: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -7,8 +7,10 @@ from app.models.tracking import (
     WeightSource,
 )
 from app.models.user import (
+    AppSetting,
     DietStyle,
     GoalType,
+    Household,
     ProteinPreference,
     Sex,
     User,
@@ -16,11 +18,13 @@ from app.models.user import (
 )
 
 __all__ = [
+    "AppSetting",
     "DietStyle",
     "Food",
     "FoodLog",
     "FoodSource",
     "GoalType",
+    "Household",
     "ProteinPreference",
     "Recipe",
     "RecipeIngredient",

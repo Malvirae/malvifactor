@@ -24,6 +24,7 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: str | None = None
     GEMINI_VISION_MODEL: str = "gemini-3.5-flash-lite"
+    ADMIN_USERNAME: str = "malvira"
 
     model_config = SettingsConfigDict(
         env_file=".env",

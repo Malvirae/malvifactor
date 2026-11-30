@@ -7,7 +7,11 @@ import 'package:malvifactor/core/services/health_connect_service.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/auth/data/auth_repository.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
+import 'package:malvifactor/features/food_logger/data/food_repository.dart';
+import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/providers/journal_providers.dart';
+import 'package:malvifactor/features/profile/providers/profile_provider.dart';
+import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
 
 enum AuthStatus { unknown, authenticated, unauthenticated }
 
@@ -86,6 +90,17 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  void _invalidateUserScopedProviders() {
+    _ref.invalidate(profileProvider);
+    _ref.invalidate(dashboardProvider);
+    _ref.invalidate(fullMetricContextProvider);
+    _ref.invalidate(journalDayByDateProvider);
+    _ref.invalidate(journalWeekLoggedDaysProvider);
+    _ref.invalidate(customFoodsProvider);
+    _ref.invalidate(foodSuggestionsProvider);
+    _ref.invalidate(recipesListProvider);
+  }
+
   Future<bool> login({
     required String identifier,
     required String password,
@@ -96,6 +111,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         identifier: identifier,
         password: password,
       );
+      _invalidateUserScopedProviders();
       state = AuthState.authenticated(user);
       _triggerSilentHealthConnectSync();
       return true;
@@ -118,10 +134,64 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  Future<bool> register({
+    required String username,
+    String? email,
+    String? displayName,
+    required String password,
+  }) async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final user = await _repo.register(
+        username: username,
+        email: email,
+        displayName: displayName,
+        password: password,
+      );
+      _invalidateUserScopedProviders();
+      state = AuthState.authenticated(user);
+      return true;
+    } on DioException catch (e) {
+      final detail = e.response?.data is Map<String, dynamic>
+          ? (e.response?.data['detail'] as String?)
+          : null;
+      final statusCode = e.response?.statusCode;
+      final message = detail ??
+          (statusCode == 403
+              ? 'Les inscriptions publiques sont désactivées. Demandez un compte à l’administrateur.'
+              : (e.type == DioExceptionType.connectionTimeout ||
+                      e.type == DioExceptionType.connectionError
+                  ? 'Serveur inaccessible. Vérifiez l’URL dans la configuration.'
+                  : 'Impossible de créer le compte.'));
+      state = AuthState.unauthenticated(errorMessage: message);
+      return false;
+    } catch (_) {
+      state = const AuthState.unauthenticated(
+        errorMessage: 'Une erreur inattendue est survenue.',
+      );
+      return false;
+    }
+  }
+
+  Future<void> refreshCurrentUser() async {
+    if (state.status != AuthStatus.authenticated) return;
+    try {
+      final user = await _repo.fetchCurrentUser();
+      state = AuthState.authenticated(user);
+    } catch (_) {
+      // Keep existing state on silent refresh error.
+    }
+  }
+
+  void clearError() {
+    if (state.errorMessage != null) {
+      state = state.copyWith(errorMessage: null);
+    }
+  }
+
   Future<void> logout() async {
     await _repo.clearTokens();
-    _ref.invalidate(journalDayByDateProvider);
-    _ref.invalidate(journalWeekLoggedDaysProvider);
+    _invalidateUserScopedProviders();
     state = const AuthState.unauthenticated();
   }
 

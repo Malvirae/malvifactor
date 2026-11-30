@@ -8,12 +8,14 @@ import 'package:malvifactor/core/services/health_connect_service.dart';
 import 'package:malvifactor/core/services/ota_update_service.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/pressable_scale.dart';
+import 'package:malvifactor/features/admin/presentation/admin_console_screen.dart';
 import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/more/presentation/about_updates_screen.dart';
 import 'package:malvifactor/features/more/presentation/custom_foods_screen.dart';
 import 'package:malvifactor/features/more/presentation/health_sync_screen.dart';
 import 'package:malvifactor/features/more/presentation/network_server_screen.dart';
 import 'package:malvifactor/features/profile/presentation/profile_screen.dart';
+import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/features/recipes/presentation/recipes_list_screen.dart';
 
 class MoreScreen extends ConsumerWidget {
@@ -67,6 +69,9 @@ class MoreScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authProvider).user;
+    final profile = ref.watch(profileProvider).valueOrNull;
+    final isAdmin = (profile?.isAdmin ?? false) || (user?.isAdmin ?? false);
+    final householdName = profile?.householdName ?? user?.householdName;
     final serverUrl = ref.watch(serverConfigProvider);
     final hc = ref.watch(healthConnectProvider);
 
@@ -90,7 +95,7 @@ class MoreScreen extends ConsumerWidget {
       body: FutureBuilder<String>(
         future: OtaUpdateService.getCurrentVersion(),
         builder: (context, versionSnap) {
-          final version = versionSnap.data ?? '1.8.1';
+          final version = versionSnap.data ?? '1.9.0';
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
@@ -139,6 +144,33 @@ class MoreScreen extends ConsumerWidget {
                               color: AppColors.textSecondary,
                             ),
                           ),
+                          if (householdName != null &&
+                              householdName.trim().isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  LucideIcons.house,
+                                  size: 11.5,
+                                  color: AppColors.textMuted,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    'Foyer : $householdName',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -233,6 +265,19 @@ class MoreScreen extends ConsumerWidget {
               const _HubSectionLabel('Application & Système'),
               _HubCard(
                 children: [
+                  if (isAdmin)
+                    _MoreHubRow(
+                      icon: Icons.admin_panel_settings,
+                      tintColor: const Color(0xFF818CF8),
+                      title: 'Console Admin',
+                      subtitle: 'Utilisateurs, foyers et sécurité',
+                      badgeText: 'ADMIN',
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const AdminConsoleScreen(),
+                        ),
+                      ),
+                    ),
                   _MoreHubRow(
                     icon: LucideIcons.server,
                     tintColor: AppColors.protein,
@@ -358,6 +403,7 @@ class _MoreHubRow extends StatelessWidget {
     required this.tintColor,
     required this.title,
     this.subtitle,
+    this.badgeText,
     required this.onTap,
   });
 
@@ -365,6 +411,7 @@ class _MoreHubRow extends StatelessWidget {
   final Color tintColor;
   final String title;
   final String? subtitle;
+  final String? badgeText;
   final VoidCallback onTap;
 
   @override
@@ -390,15 +437,47 @@ class _MoreHubRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      if (badgeText != null && badgeText!.isNotEmpty) ...[
+                        const SizedBox(width: 7),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tintColor.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: tintColor.withValues(alpha: 0.45),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Text(
+                            badgeText!,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                              color: tintColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   if (subtitle != null && subtitle!.isNotEmpty) ...[
                     const SizedBox(height: 1.5),

@@ -4,9 +4,11 @@ import sys
 
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import AsyncSessionLocal, Base, engine
 from app.core.security import hash_password
-from app.models.user import User, UserProfile
+from app.models.user import Household, User, UserProfile
+from app.services.access_control import DEFAULT_HOUSEHOLD_NAME, matches_admin_username
 from app.services.ciqual_importer import import_ciqual
 
 
@@ -40,12 +42,29 @@ async def _create_user(
             )
             return 1
 
+        hh_res = await session.execute(select(Household).order_by(Household.id.asc()))
+        households = list(hh_res.scalars().all())
+        default_hh = next(
+            (h for h in households if h.name == DEFAULT_HOUSEHOLD_NAME),
+            households[0] if households else None,
+        )
+        if default_hh is None:
+            default_hh = Household(name=DEFAULT_HOUSEHOLD_NAME)
+            session.add(default_hh)
+            await session.flush()
+
         user = User(
             email=normalized_email,
             username=normalized_username,
             display_name=display_name.strip(),
             hashed_password=hash_password(password),
+            is_admin=matches_admin_username(
+                username=normalized_username,
+                email=normalized_email,
+                admin_username=settings.ADMIN_USERNAME,
+            ),
             is_active=True,
+            household_id=default_hh.id,
         )
         user.profile = UserProfile()
         session.add(user)

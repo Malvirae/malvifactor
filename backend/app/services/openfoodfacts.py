@@ -84,9 +84,13 @@ async def get_or_fetch_food_by_barcode(
     db: AsyncSession,
     barcode: str,
     *,
+    household_id: int | None = None,
     user_id: UUID | None = None,
 ) -> Food:
-    """Return user's custom food for barcode first, else cached OFF product, else fetch OFF."""
+    """Return household's custom food for barcode first, else global OFF cache, else fetch OFF.
+
+    Never returns another household's custom/scanned food.
+    """
     clean_barcode = barcode.strip().replace(" ", "")
     if not clean_barcode:
         raise HTTPException(
@@ -94,11 +98,26 @@ async def get_or_fetch_food_by_barcode(
             detail="Code-barres invalide",
         )
 
-    if user_id is not None:
+    if household_id is not None:
+        household_custom_result = await db.execute(
+            select(Food)
+            .where(
+                Food.source == FoodSource.CUSTOM,
+                Food.household_id == household_id,
+                Food.external_id == clean_barcode,
+            )
+            .order_by(desc(Food.created_at))
+            .limit(1)
+        )
+        household_custom_food = household_custom_result.scalar_one_or_none()
+        if household_custom_food is not None:
+            return household_custom_food
+    elif user_id is not None:
         user_custom_result = await db.execute(
             select(Food)
             .where(
                 Food.source == FoodSource.CUSTOM,
+                Food.household_id.is_(None),
                 Food.created_by_user_id == user_id,
                 Food.external_id == clean_barcode,
             )
@@ -110,10 +129,14 @@ async def get_or_fetch_food_by_barcode(
             return user_custom_food
 
     existing_result = await db.execute(
-        select(Food).where(
+        select(Food)
+        .where(
             Food.source == FoodSource.OFF,
+            Food.household_id.is_(None),
             Food.external_id == clean_barcode,
         )
+        .order_by(Food.created_at.asc())
+        .limit(1)
     )
     cached_food = existing_result.scalar_one_or_none()
     if cached_food is not None:
@@ -181,6 +204,7 @@ async def get_or_fetch_food_by_barcode(
         carbs_per_100g=carbs,
         fiber_per_100g=fiber,
         created_by_user_id=None,
+        household_id=None,
     )
     db.add(food)
     await db.commit()
@@ -301,6 +325,7 @@ async def search_openfoodfacts_products(
     existing_res = await db.execute(
         select(Food).where(
             Food.source == FoodSource.OFF,
+            Food.household_id.is_(None),
             Food.external_id.in_(codes),
         )
     )
@@ -343,6 +368,7 @@ async def search_openfoodfacts_products(
             carbs_per_100g=carbs,
             fiber_per_100g=fiber,
             created_by_user_id=None,
+            household_id=None,
         )
         db.add(food)
         existing_by_code[code] = food

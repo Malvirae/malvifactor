@@ -114,15 +114,25 @@ async def _get_or_create_profile(db: AsyncSession, user: User) -> UserProfile:
     return profile
 
 
+def _serialize_profile(profile: UserProfile, user: User) -> ProfileResponse:
+    return ProfileResponse.model_validate(profile).model_copy(
+        update={
+            "is_admin": bool(user.is_admin),
+            "household_id": user.household_id,
+            "household_name": user.household.name if user.household is not None else None,
+        }
+    )
+
+
 @router.get("", response_model=ProfileResponse)
 async def get_profile(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> UserProfile:
-    """Retrieve the authenticated user's physiological profile and nutrition targets."""
+) -> ProfileResponse:
+    """Retrieve the authenticated user's physiological profile, admin status, and household."""
     profile = await _get_or_create_profile(db, current_user)
     await refresh_profile_daily_tdee(db, profile, commit=True)
-    return profile
+    return _serialize_profile(profile, current_user)
 
 
 @router.put("", response_model=ProfileResponse)
@@ -130,7 +140,7 @@ async def update_profile(
     payload: ProfileUpdate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> UserProfile:
+) -> ProfileResponse:
     """Update profile/strategy without retroactively altering initial_tdee_kcal or past targets."""
     profile = await _get_or_create_profile(db, current_user)
     was_onboarded = bool(profile.onboarding_completed)
@@ -310,7 +320,7 @@ async def update_profile(
 
     await db.commit()
     await db.refresh(profile)
-    return profile
+    return _serialize_profile(profile, current_user)
 
 
 @router.post("/reset-data")

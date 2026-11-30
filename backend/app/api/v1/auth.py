@@ -1,8 +1,9 @@
+import re
 from uuid import UUID
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -15,16 +16,152 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.models.user import User
+from app.models.user import AppSetting, Household, User, UserProfile
 from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
     RefreshRequest,
+    RegisterRequest,
+    RegistrationStatusResponse,
     TokenResponse,
     UserResponse,
 )
+from app.services.access_control import (
+    ERR_ACCOUNT_DISABLED,
+    SETTING_ALLOW_PUBLIC_REGISTRATION,
+    matches_admin_username,
+    parse_bool_setting,
+    validate_public_registration_allowed,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _serialize_user_response(user: User) -> UserResponse:
+    return UserResponse(
+        id=user.id,
+        email=user.email,
+        username=user.username,
+        display_name=user.display_name,
+        is_admin=bool(user.is_admin),
+        is_active=bool(user.is_active),
+        household_id=user.household_id,
+        household_name=user.household.name if user.household is not None else None,
+        created_at=user.created_at,
+    )
+
+
+def _slugify_username_for_email(username: str) -> str:
+    slug = re.sub(r"[^a-z0-9._-]+", "", username.strip().lower())
+    return slug or "user"
+
+
+async def _is_public_registration_allowed(db: AsyncSession) -> bool:
+    setting = await db.get(AppSetting, SETTING_ALLOW_PUBLIC_REGISTRATION)
+    return parse_bool_setting(setting.value if setting else None, default=False)
+
+
+async def _create_unique_household(db: AsyncSession, base_name: str) -> Household:
+    clean_base = base_name.strip()[:100] or "Mon Foyer"
+    candidate = clean_base
+    suffix = 2
+    while True:
+        existing = await db.execute(
+            select(Household.id).where(func.lower(Household.name) == candidate.lower())
+        )
+        if existing.scalar_one_or_none() is None:
+            hh = Household(name=candidate)
+            db.add(hh)
+            await db.flush()
+            return hh
+        candidate = f"{clean_base} {suffix}"
+        suffix += 1
+
+
+@router.get("/registration-status", response_model=RegistrationStatusResponse)
+async def get_registration_status(
+    db: AsyncSession = Depends(get_db),
+) -> RegistrationStatusResponse:
+    """Return whether public self-registration is currently enabled."""
+    allowed = await _is_public_registration_allowed(db)
+    return RegistrationStatusResponse(allow_public_registration=allowed)
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def register(
+    payload: RegisterRequest,
+    db: AsyncSession = Depends(get_db),
+) -> TokenResponse:
+    """Register a new isolated user account when public registration is enabled."""
+    allowed = await _is_public_registration_allowed(db)
+    try:
+        validate_public_registration_allowed(allowed)
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    clean_username = payload.username.strip()
+    if not clean_username:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Le nom d'utilisateur est requis.",
+        )
+
+    clean_email = (
+        payload.email.strip().lower()
+        if payload.email
+        else f"{_slugify_username_for_email(clean_username)}@malvifactor.local"
+    )
+    clean_display_name = (payload.display_name or clean_username).strip()
+
+    existing_res = await db.execute(
+        select(User).where(
+            (func.lower(User.username) == clean_username.lower())
+            | (func.lower(User.email) == clean_email)
+        )
+    )
+    if existing_res.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cet identifiant ou cette adresse email est déjà utilisé(e).",
+        )
+
+    # Always isolate self-registered users inside their own dedicated household.
+    household = await _create_unique_household(db, f"Foyer {clean_display_name}")
+
+    user = User(
+        email=clean_email,
+        username=clean_username,
+        display_name=clean_display_name,
+        hashed_password=hash_password(payload.password),
+        is_admin=matches_admin_username(
+            username=clean_username,
+            email=clean_email,
+            admin_username=settings.ADMIN_USERNAME,
+        ),
+        is_active=True,
+        household_id=household.id,
+    )
+    user.profile = UserProfile(
+        onboarding_completed=False,
+        initial_tdee_kcal=0.0,
+        current_tdee_kcal=0.0,
+        current_calorie_target=0.0,
+        current_protein_g=0.0,
+        current_fat_g=0.0,
+        current_carbs_g=0.0,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+
+    return TokenResponse(
+        access_token=create_access_token(user.id),
+        refresh_token=create_refresh_token(user.id),
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -34,9 +171,11 @@ async def login(
 ) -> TokenResponse:
     """Authenticate an existing account and return access + refresh JWT tokens."""
     if payload.email is not None:
-        stmt = select(User).where(User.email == payload.email.lower())
+        stmt = select(User).where(func.lower(User.email) == payload.email.strip().lower())
     else:
-        stmt = select(User).where(User.username == payload.username)
+        stmt = select(User).where(
+            func.lower(User.username) == (payload.username or "").strip().lower()
+        )
 
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
@@ -44,12 +183,12 @@ async def login(
     if user is None or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect credentials",
+            detail="Identifiants incorrects.",
         )
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Inactive user account",
+            detail=ERR_ACCOUNT_DISABLED,
         )
 
     return TokenResponse(
@@ -77,8 +216,13 @@ async def refresh_tokens(
 
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
-    if user is None or not user.is_active:
+    if user is None:
         raise credentials_exception
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=ERR_ACCOUNT_DISABLED,
+        )
 
     return TokenResponse(
         access_token=create_access_token(user.id),
@@ -90,9 +234,9 @@ async def refresh_tokens(
 @router.get("/me", response_model=UserResponse)
 async def read_current_user(
     current_user: User = Depends(get_current_user),
-) -> User:
-    """Return the currently authenticated user's account details."""
-    return current_user
+) -> UserResponse:
+    """Return the currently authenticated user's account, admin flag, and household."""
+    return _serialize_user_response(current_user)
 
 
 @router.post("/change-password")

@@ -11,9 +11,14 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, Base, engine, get_db
 from app.core.timezone import to_local_date
-from app.models.food import Food, FoodSource
+from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import TargetHistory, WeeklyCheckin
-from app.models.user import User, UserProfile
+from app.models.user import AppSetting, Household, User, UserProfile
+from app.services.access_control import (
+    DEFAULT_HOUSEHOLD_NAME,
+    SETTING_ALLOW_PUBLIC_REGISTRATION,
+    matches_admin_username,
+)
 from app.services.serving_parser import parse_off_serving
 from app.services.tdee_engine import recalculate_weight_trends
 
@@ -158,6 +163,148 @@ async def _normalize_cached_food_servings() -> None:
             await session.commit()
 
 
+async def _backfill_households_and_admin() -> None:
+    """Idempotently seed settings, promote ADMIN_USERNAME, and backfill households."""
+    async with AsyncSessionLocal() as session:
+        changed = False
+
+        # 1. Seed allow_public_registration = "false" if missing (never overwrite admin choice)
+        reg_setting = await session.get(AppSetting, SETTING_ALLOW_PUBLIC_REGISTRATION)
+        if reg_setting is None:
+            session.add(
+                AppSetting(key=SETTING_ALLOW_PUBLIC_REGISTRATION, value="false")
+            )
+            changed = True
+
+        # 2. Ensure default household ("Foyer Principal") exists
+        hh_res = await session.execute(select(Household).order_by(Household.id.asc()))
+        households = list(hh_res.scalars().all())
+        default_household: Household | None = None
+        for hh in households:
+            if hh.name == DEFAULT_HOUSEHOLD_NAME:
+                default_household = hh
+                break
+        if default_household is None:
+            if households:
+                default_household = households[0]
+            else:
+                default_household = Household(name=DEFAULT_HOUSEHOLD_NAME)
+                session.add(default_household)
+                await session.flush()
+                changed = True
+
+        # 3. Promote ADMIN_USERNAME & attach unassigned users to default household
+        users_res = await session.execute(select(User))
+        users = list(users_res.scalars().all())
+        user_household_map: dict = {}
+        for user in users:
+            if (
+                not user.is_admin
+                and matches_admin_username(
+                    username=user.username,
+                    email=user.email,
+                    admin_username=settings.ADMIN_USERNAME,
+                )
+            ):
+                user.is_admin = True
+                changed = True
+            if user.household_id is None:
+                user.household_id = default_household.id
+                changed = True
+            user_household_map[user.id] = user.household_id
+
+        # 4. Backfill recipes missing household_id
+        recipes_res = await session.execute(
+            select(Recipe).where(Recipe.household_id.is_(None))
+        )
+        for recipe in recipes_res.scalars().all():
+            recipe.household_id = (
+                user_household_map.get(recipe.created_by_user_id)
+                or default_household.id
+            )
+            changed = True
+
+        # 5. Backfill custom foods missing household_id; ensure global catalog stays NULL
+        custom_foods_res = await session.execute(
+            select(Food).where(
+                Food.source == FoodSource.CUSTOM,
+                Food.household_id.is_(None),
+            )
+        )
+        for food in custom_foods_res.scalars().all():
+            food.household_id = (
+                user_household_map.get(food.created_by_user_id)
+                or default_household.id
+            )
+            changed = True
+
+        global_foods_res = await session.execute(
+            select(Food).where(
+                Food.source != FoodSource.CUSTOM,
+                Food.household_id.is_not(None),
+            )
+        )
+        for food in global_foods_res.scalars().all():
+            food.household_id = None
+            changed = True
+
+        # 6. Safely clear older duplicate external_id within same household / global OFF
+        #    before creating PostgreSQL partial unique indexes (zero row deletion).
+        dup_custom_res = await session.execute(
+            select(Food)
+            .where(
+                Food.source == FoodSource.CUSTOM,
+                Food.household_id.is_not(None),
+                Food.external_id.is_not(None),
+            )
+            .order_by(Food.created_at.desc())
+        )
+        seen_custom_barcodes: set[tuple[int, str]] = set()
+        for food in dup_custom_res.scalars().all():
+            key = (food.household_id, food.external_id)
+            if key in seen_custom_barcodes:
+                food.external_id = None
+                changed = True
+            else:
+                seen_custom_barcodes.add(key)
+
+        dup_off_res = await session.execute(
+            select(Food)
+            .where(
+                Food.source == FoodSource.OFF,
+                Food.household_id.is_(None),
+                Food.external_id.is_not(None),
+            )
+            .order_by(Food.created_at.asc())
+        )
+        seen_off_barcodes: set[str] = set()
+        for food in dup_off_res.scalars().all():
+            if food.external_id in seen_off_barcodes:
+                food.external_id = None
+                changed = True
+            else:
+                seen_off_barcodes.add(food.external_id)
+
+        if changed:
+            await session.commit()
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_foods_off_global_external_id "
+                "ON foods (external_id) "
+                "WHERE source = 'off' AND household_id IS NULL AND external_id IS NOT NULL;"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_foods_custom_household_external_id "
+                "ON foods (external_id, household_id) "
+                "WHERE source = 'custom' AND household_id IS NOT NULL AND external_id IS NOT NULL;"
+            )
+        )
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Create database tables, pg_trgm extension, and indexes on startup."""
@@ -264,10 +411,69 @@ async def lifespan(_: FastAPI):
         )
         await conn.execute(
             text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS household_id INTEGER "
+                "REFERENCES households(id) ON DELETE SET NULL;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE foods "
+                "ADD COLUMN IF NOT EXISTS household_id INTEGER "
+                "REFERENCES households(id) ON DELETE SET NULL;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE recipes "
+                "ADD COLUMN IF NOT EXISTS household_id INTEGER "
+                "REFERENCES households(id) ON DELETE SET NULL;"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_users_household_id "
+                "ON users (household_id);"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_foods_household_id "
+                "ON foods (household_id);"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_recipes_household_id "
+                "ON recipes (household_id);"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_foods_custom_household_barcode "
+                "ON foods (household_id, external_id) "
+                "WHERE source = 'custom';"
+            )
+        )
+        await conn.execute(
+            text(
                 "CREATE INDEX IF NOT EXISTS idx_target_history_user_effective_desc "
                 "ON target_history (user_id, effective_from DESC, created_at DESC);"
             )
         )
+    await _backfill_households_and_admin()
     await _backfill_target_history()
     await _backfill_weight_trends_and_goal_starts()
     await _normalize_cached_food_servings()

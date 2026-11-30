@@ -49,6 +49,9 @@ class ProfileResponse(BaseModel):
     goal_start_weight_kg: float | None = None
     goal_started_at: date | None = None
     onboarding_completed: bool = False
+    is_admin: bool = False
+    household_id: int | None = None
+    household_name: str | None = None
     updated_at: datetime
 
 

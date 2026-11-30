@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import or_, select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -16,13 +16,24 @@ from app.schemas.recipe import (
     RecipeResponse,
     RecipeUpdate,
 )
+from app.services.access_control import can_access_food, can_access_recipe
 
 router = APIRouter(prefix="/recipes", tags=["recipes"])
+
+
+def _recipe_household_filter(user: User):
+    if user.household_id is not None:
+        return Recipe.household_id == user.household_id
+    return and_(
+        Recipe.household_id.is_(None),
+        Recipe.created_by_user_id == user.id,
+    )
 
 
 async def _load_foods_map(
     db: AsyncSession,
     food_ids: list[UUID],
+    user: User,
 ) -> dict[UUID, Food]:
     unique_ids = list(dict.fromkeys(food_ids))
     result = await db.execute(select(Food).where(Food.id.in_(unique_ids)))
@@ -33,6 +44,18 @@ async def _load_foods_map(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Aliments introuvables : {', '.join(missing)}",
         )
+    for food in foods_map.values():
+        if not can_access_food(
+            food_source=food.source.value,
+            food_household_id=food.household_id,
+            food_created_by_user_id=food.created_by_user_id,
+            user_household_id=user.household_id,
+            user_id=user.id,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Accès refusé à un aliment d'un autre foyer",
+            )
     return foods_map
 
 
@@ -146,10 +169,15 @@ async def _get_accessible_recipe(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Recette introuvable",
         )
-    if recipe.created_by_user_id != user.id and not recipe.is_shared:
+    if not can_access_recipe(
+        recipe_household_id=recipe.household_id,
+        recipe_created_by_user_id=recipe.created_by_user_id,
+        user_household_id=user.household_id,
+        user_id=user.id,
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Accès refusé à cette recette privée",
+            detail="Accès refusé à cette recette d'un autre foyer",
         )
     return recipe
 
@@ -160,9 +188,9 @@ async def create_recipe(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> RecipeResponse:
-    """Create a recipe and compute its per-100g macros from its ingredients."""
+    """Create a household-scoped recipe and compute its per-100g macros."""
     foods_map = await _load_foods_map(
-        db, [item.food_id for item in payload.ingredients]
+        db, [item.food_id for item in payload.ingredients], current_user
     )
     total_weight_g, kcal_100, protein_100, fat_100, carbs_100 = (
         _compute_recipe_nutrition(
@@ -180,6 +208,7 @@ async def create_recipe(
         fat_per_100g=fat_100,
         carbs_per_100g=carbs_100,
         created_by_user_id=current_user.id,
+        household_id=current_user.household_id,
         is_shared=payload.is_shared,
         ingredients=[
             RecipeIngredient(food_id=item.food_id, quantity_g=item.quantity_g)
@@ -199,18 +228,13 @@ async def list_recipes(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[RecipeResponse]:
-    """List personal and shared recipes with eager-loaded ingredient metadata."""
+    """List recipes strictly belonging to the current user's household."""
     stmt = (
         select(Recipe)
         .options(
             selectinload(Recipe.ingredients).selectinload(RecipeIngredient.food)
         )
-        .where(
-            or_(
-                Recipe.created_by_user_id == current_user.id,
-                Recipe.is_shared.is_(True),
-            )
-        )
+        .where(_recipe_household_filter(current_user))
     )
     if q.strip():
         stmt = stmt.where(Recipe.name.ilike(f"%{q.strip()}%"))
@@ -253,7 +277,7 @@ async def update_recipe(
     if payload.ingredients is not None:
         ingredients_input = payload.ingredients
         foods_map = await _load_foods_map(
-            db, [item.food_id for item in ingredients_input]
+            db, [item.food_id for item in ingredients_input], current_user
         )
         recipe.ingredients = [
             RecipeIngredient(food_id=item.food_id, quantity_g=item.quantity_g)

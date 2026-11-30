@@ -26,6 +26,9 @@ class UserProfileModel {
     this.goalStartWeightKg,
     this.goalStartedAt,
     this.onboardingCompleted = false,
+    this.isAdmin = false,
+    this.householdId,
+    this.householdName,
     required this.updatedAt,
   });
 
@@ -49,6 +52,9 @@ class UserProfileModel {
   final double? goalStartWeightKg;
   final DateTime? goalStartedAt;
   final bool onboardingCompleted;
+  final bool isAdmin;
+  final int? householdId;
+  final String? householdName;
   final DateTime updatedAt;
 
   factory UserProfileModel.fromJson(Map<String, dynamic> json) {
@@ -76,6 +82,9 @@ class UserProfileModel {
           ? DateTime.parse(json['goal_started_at'] as String)
           : null,
       onboardingCompleted: json['onboarding_completed'] as bool? ?? false,
+      isAdmin: (json['is_admin'] as bool?) ?? false,
+      householdId: (json['household_id'] as num?)?.toInt(),
+      householdName: json['household_name'] as String?,
       updatedAt: DateTime.parse(json['updated_at'] as String),
     );
   }

@@ -40,6 +40,21 @@ class TokenResponse(BaseModel):
     expires_in: int
 
 
+class RegisterRequest(BaseModel):
+    """Public self-registration payload (active only when allow_public_registration=True)."""
+
+    username: str = Field(..., min_length=2, max_length=64)
+    email: EmailStr | None = None
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    password: str = Field(..., min_length=6, max_length=128)
+
+
+class RegistrationStatusResponse(BaseModel):
+    """Public registration toggle state."""
+
+    allow_public_registration: bool
+
+
 class UserResponse(BaseModel):
     """Authenticated user public representation."""
 
@@ -49,5 +64,8 @@ class UserResponse(BaseModel):
     email: EmailStr
     username: str
     display_name: str
+    is_admin: bool = False
     is_active: bool
+    household_id: int | None = None
+    household_name: str | None = None
     created_at: datetime

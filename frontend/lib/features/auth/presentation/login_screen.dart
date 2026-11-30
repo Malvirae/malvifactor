@@ -19,9 +19,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _identifierFieldKey = GlobalKey();
   final _passwordFieldKey = GlobalKey();
   final _identifierController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _displayNameController = TextEditingController();
   final _passwordController = TextEditingController();
   late final TextEditingController _serverUrlController;
 
+  bool _isRegisterMode = false;
   bool _obscurePassword = true;
   bool _serverExpanded = false;
 
@@ -36,6 +39,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void dispose() {
     _identifierController.dispose();
+    _emailController.dispose();
+    _displayNameController.dispose();
     _passwordController.dispose();
     _serverUrlController.dispose();
     super.dispose();
@@ -61,10 +66,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     await ref
         .read(serverConfigProvider.notifier)
         .setServerUrl(_serverUrlController.text);
-    final ok = await ref.read(authProvider.notifier).login(
-          identifier: _identifierController.text,
-          password: _passwordController.text,
-        );
+    final ok = _isRegisterMode
+        ? await ref.read(authProvider.notifier).register(
+              username: _identifierController.text,
+              email: _emailController.text.trim().isEmpty
+                  ? null
+                  : _emailController.text.trim(),
+              displayName: _displayNameController.text.trim().isEmpty
+                  ? null
+                  : _displayNameController.text.trim(),
+              password: _passwordController.text,
+            )
+        : await ref.read(authProvider.notifier).login(
+              identifier: _identifierController.text,
+              password: _passwordController.text,
+            );
     if (ok) {
       TextInput.finishAutofillContext(shouldSave: true);
     }
@@ -148,18 +164,45 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               AutofillHints.username,
                             ],
                             textInputAction: TextInputAction.next,
-                            decoration: const InputDecoration(
-                              labelText:
-                                  'Identifiant (email ou nom d’utilisateur)',
-                              prefixIcon: Icon(Icons.person_outline_rounded),
+                            decoration: InputDecoration(
+                              labelText: _isRegisterMode
+                                  ? 'Nom d’utilisateur'
+                                  : 'Identifiant (email ou nom d’utilisateur)',
+                              prefixIcon:
+                                  const Icon(Icons.person_outline_rounded),
                             ),
                             validator: (value) {
                               if (value == null || value.trim().isEmpty) {
                                 return 'Veuillez saisir votre identifiant';
                               }
+                              if (_isRegisterMode && value.trim().length < 2) {
+                                return 'Minimum 2 caractères';
+                              }
                               return null;
                             },
                           ),
+                          if (_isRegisterMode) ...[
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _displayNameController,
+                              textCapitalization: TextCapitalization.words,
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(
+                                labelText: 'Prénom / Nom affiché (optionnel)',
+                                prefixIcon: Icon(Icons.badge_outlined),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _emailController,
+                              keyboardType: TextInputType.emailAddress,
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(
+                                labelText: 'Email (optionnel)',
+                                prefixIcon: Icon(Icons.mail_outline_rounded),
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 14),
                           TextFormField(
                             key: _passwordFieldKey,
@@ -190,6 +233,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               if (value == null || value.isEmpty) {
                                 return 'Veuillez saisir votre mot de passe';
                               }
+                              if (_isRegisterMode && value.length < 6) {
+                                return 'Minimum 6 caractères';
+                              }
                               return null;
                             },
                           ),
@@ -208,9 +254,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 color: AppColors.background,
                               ),
                             )
-                          : const Text('Se connecter'),
+                          : Text(
+                              _isRegisterMode
+                                  ? 'Créer mon compte'
+                                  : 'Se connecter',
+                            ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 10),
+                    TextButton(
+                      onPressed: authState.isLoading
+                          ? null
+                          : () {
+                              ref.read(authProvider.notifier).clearError();
+                              setState(() {
+                                _isRegisterMode = !_isRegisterMode;
+                              });
+                            },
+                      child: Text(
+                        _isRegisterMode
+                            ? 'Déjà un compte ? Se connecter'
+                            : 'Créer un compte',
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     Card(
                       child: ExpansionTile(
                         initiallyExpanded: _serverExpanded,
