@@ -32,6 +32,7 @@ Future<void> openFoodLoggerSheet(
   required DateTime targetDate,
   TimeOfDay? initialTime,
   bool openScannerDirectly = false,
+  bool openAiEstimateDirectly = false,
   bool autoFocusSearch = false,
 }) async {
   await showModalBottomSheet<void>(
@@ -49,6 +50,7 @@ Future<void> openFoodLoggerSheet(
       targetDate: targetDate,
       initialTime: initialTime,
       openScannerDirectly: openScannerDirectly,
+      openAiEstimateDirectly: openAiEstimateDirectly,
       autoFocusSearch: autoFocusSearch,
     ),
   );
@@ -60,12 +62,14 @@ class FoodLoggerSheet extends ConsumerStatefulWidget {
     required this.targetDate,
     this.initialTime,
     this.openScannerDirectly = false,
+    this.openAiEstimateDirectly = false,
     this.autoFocusSearch = false,
   });
 
   final DateTime targetDate;
   final TimeOfDay? initialTime;
   final bool openScannerDirectly;
+  final bool openAiEstimateDirectly;
   final bool autoFocusSearch;
 
   @override
@@ -139,6 +143,8 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       _loadDayCaloriesContext();
       if (widget.openScannerDirectly) {
         _openBarcodeScanner();
+      } else if (widget.openAiEstimateDirectly) {
+        _openMealAiEstimate();
       } else if (widget.autoFocusSearch) {
         Future<void>.delayed(const Duration(milliseconds: 220), () {
           if (!mounted || _tabIndex != 0 || _suppressInitialAutoFocus) return;

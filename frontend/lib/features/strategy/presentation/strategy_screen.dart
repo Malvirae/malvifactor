@@ -16,6 +16,7 @@ import 'package:malvifactor/features/profile/presentation/profile_screen.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/features/strategy/data/strategy_repository.dart';
 import 'package:malvifactor/features/strategy/presentation/checkin_flow_sheet.dart';
+import 'package:malvifactor/shared/widgets/main_shell.dart';
 
 class StrategyData {
   const StrategyData({
@@ -222,7 +223,12 @@ class StrategyScreen extends ConsumerWidget {
             const dayLetters = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 
             return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+              padding: const EdgeInsets.fromLTRB(
+                16,
+                8,
+                16,
+                kMainShellDomeListBottomPadding,
+              ),
               children: [
                 FadeSlideIn(
                   child: Container(

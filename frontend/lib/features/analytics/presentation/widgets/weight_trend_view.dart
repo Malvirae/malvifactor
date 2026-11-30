@@ -199,7 +199,7 @@ class _WeightTrendDetailViewState extends ConsumerState<WeightTrendDetailView> {
     }).toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 92),
       children: [
         Container(
           decoration: AppTheme.matteCardDecoration(),

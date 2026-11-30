@@ -18,6 +18,7 @@ import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_por
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/data/journal_repository.dart';
 import 'package:malvifactor/features/journal/providers/journal_providers.dart';
+import 'package:malvifactor/shared/widgets/main_shell.dart';
 import 'package:malvifactor/shared/widgets/week_date_strip.dart';
 
 export 'package:malvifactor/features/journal/providers/journal_providers.dart';
@@ -1238,7 +1239,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             Positioned(
               left: 12,
               right: 12,
-              bottom: 10,
+              bottom: kMainShellFloatingOverlayHeight + 10,
               child: _BatchActionsBar(
                 selectedCount: _selectedIds.length,
                 allSelected:
@@ -1422,6 +1423,7 @@ class _JournalDayPageState extends ConsumerState<_JournalDayPage> {
       final hours = <int>{
         for (var h = 7; h <= 22; h++) h,
         ...grouped.keys,
+        now.hour,
       }.toList()
         ..sort();
 
@@ -1524,7 +1526,12 @@ class _JournalDayPageState extends ConsumerState<_JournalDayPage> {
               ? ListView(
                   key: const ValueKey<String>('journal_loading'),
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                  padding: const EdgeInsets.fromLTRB(
+                    16,
+                    12,
+                    16,
+                    kMainShellSearchBarListBottomPadding,
+                  ),
                   children: const [
                     ShimmerBox(height: 68, borderRadius: 16),
                     SizedBox(height: 12),
@@ -1535,7 +1542,7 @@ class _JournalDayPageState extends ConsumerState<_JournalDayPage> {
                     ShimmerBox(height: 84, borderRadius: 16),
                   ],
                 )
-              : _HourlyTimelineList(
+              : JournalHourlyTimelineList(
                   key: ValueKey<String>('journal_${widget.dateKey}'),
                   controller: _scrollController,
                   selectedDate: widget.date,
@@ -1713,8 +1720,8 @@ class _MiniMacroBar extends StatelessWidget {
   }
 }
 
-class _HourlyTimelineList extends StatelessWidget {
-  const _HourlyTimelineList({
+class JournalHourlyTimelineList extends StatelessWidget {
+  const JournalHourlyTimelineList({
     super.key,
     this.controller,
     required this.selectedDate,
@@ -1725,6 +1732,7 @@ class _HourlyTimelineList extends StatelessWidget {
     required this.onToggleSelect,
     required this.onEditItem,
     required this.onDeleteItem,
+    this.nowOverride,
   });
 
   final ScrollController? controller;
@@ -1736,6 +1744,7 @@ class _HourlyTimelineList extends StatelessWidget {
   final ValueChanged<FoodLogItemModel> onToggleSelect;
   final ValueChanged<FoodLogItemModel> onEditItem;
   final Future<void> Function(FoodLogItemModel) onDeleteItem;
+  final DateTime? nowOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -1745,9 +1754,15 @@ class _HourlyTimelineList extends StatelessWidget {
       grouped.putIfAbsent(hour, () => []).add(item);
     }
 
+    final now = nowOverride ?? DateTime.now();
+    final isToday =
+        normalizeJournalDate(selectedDate) == normalizeJournalDate(now);
+    final currentHour = isToday ? now.hour : null;
+
     final hoursSet = <int>{
       for (var h = 7; h <= 22; h++) h,
       ...grouped.keys,
+      if (currentHour != null) currentHour,
     };
     final hours = hoursSet.toList()..sort();
 
@@ -1755,10 +1770,12 @@ class _HourlyTimelineList extends StatelessWidget {
       controller: controller,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
-        12,
+        10,
         8,
         12,
-        selectedIds.isNotEmpty ? 84 : 28,
+        selectedIds.isNotEmpty
+            ? kMainShellFloatingOverlayHeight + 76
+            : kMainShellSearchBarListBottomPadding,
       ),
       itemCount: hours.length,
       itemBuilder: (context, index) {
@@ -1766,6 +1783,8 @@ class _HourlyTimelineList extends StatelessWidget {
         final isFirst = index == 0;
         final isLast = index == hours.length - 1;
         final hourEntries = grouped[hour] ?? const [];
+        final hasEntries = hourEntries.isNotEmpty;
+        final isCurrentHour = currentHour != null && hour == currentHour;
         final hourLabel = '${hour.toString().padLeft(2, '0')}:00';
 
         final hourKcal = hourEntries.fold<double>(0, (s, e) => s + e.kcal);
@@ -1777,19 +1796,20 @@ class _HourlyTimelineList extends StatelessWidget {
             ? AppColors.weight
             : AppColors.calories;
 
-        const double pillWidth = 50.0;
-        const double pillHeight = 24.0;
-        const double topPad = 9.0;
-        final double bottomPad = hourEntries.isEmpty ? 10.0 : 6.0;
+        const double timelineColumnWidth = 26.0;
+        const double headerRowHeight = 28.0;
+        const double topPad = 8.0;
+        final double bottomPad = hasEntries ? 8.0 : (isCurrentHour ? 11.0 : 9.0);
+        const double nodeCenterY = topPad + headerRowHeight / 2;
 
         return CustomPaint(
           key: ValueKey<int>(hour),
           painter: _TimelineRailPainter(
-            railX: pillWidth / 2,
-            pillCenterY: topPad + pillHeight / 2,
+            railX: timelineColumnWidth / 2,
+            nodeCenterY: nodeCenterY,
             drawTop: !isFirst,
             drawBottom: !isLast,
-            color: const Color(0xFF262932),
+            color: Colors.white.withValues(alpha: 0.08),
             strokeWidth: 1.5,
           ),
           child: Padding(
@@ -1797,88 +1817,203 @@ class _HourlyTimelineList extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      width: pillWidth,
-                      height: pillHeight,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1A1C23),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.08),
-                          width: 0.8,
+                SizedBox(
+                  height: headerRowHeight,
+                  child: Row(
+                    children: [
+                      // Dedicated left timeline column with status node
+                      SizedBox(
+                        width: timelineColumnWidth,
+                        height: headerRowHeight,
+                        child: Center(
+                          child: isCurrentHour
+                              ? const _PulsingTimelineNode(
+                                  color: AppColors.carbs,
+                                )
+                              : _TimelineNodeDot(hasEntries: hasEntries),
                         ),
                       ),
-                      child: Text(
-                        hourLabel,
-                        style: AppTheme.numericStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: hourEntries.isNotEmpty
-                              ? const Color(0xFFE2E8F0)
-                              : AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    PressableScale(
-                      onTap: () => onAddAtHour(hour),
-                      scale: 0.90,
-                      haptic: true,
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        width: 23,
-                        height: 23,
-                        decoration: BoxDecoration(
-                          color: pendingAction != null
-                              ? actionColor.withValues(alpha: 0.2)
-                              : const Color(0xFF1E2028),
-                          shape: BoxShape.circle,
-                          border: pendingAction != null
-                              ? Border.all(color: actionColor, width: 1.2)
-                              : Border.all(
-                                  color: Colors.white.withValues(alpha: 0.06),
-                                  width: 0.8,
-                                ),
-                        ),
-                        child: Icon(
-                          pendingAction != null
-                              ? LucideIcons.arrowRight
-                              : LucideIcons.plus,
-                          size: 13,
-                          color: pendingAction != null
-                              ? actionColor
-                              : AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    if (hourEntries.isNotEmpty)
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerRight,
-                            child: _HourTotalsRow(
-                              kcal: hourKcal,
-                              proteinG: hourP,
-                              fatG: hourF,
-                              carbsG: hourC,
+                      const SizedBox(width: 8),
+                      // Hour label (pill highlight on current hour, crisp white
+                      // when filled, attenuated muted grey when empty)
+                      if (isCurrentHour) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.carbs.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppColors.carbs.withValues(alpha: 0.45),
+                              width: 0.9,
+                            ),
+                          ),
+                          child: Text(
+                            hourLabel,
+                            style: AppTheme.numericStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.carbs,
                             ),
                           ),
                         ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.carbs.withValues(alpha: 0.11),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppColors.carbs.withValues(alpha: 0.32),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: const Text(
+                            'Maintenant',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.carbs,
+                              height: 1.1,
+                            ),
+                          ),
+                        ),
+                      ] else
+                        SizedBox(
+                          width: 42,
+                          child: Text(
+                            hourLabel,
+                            style: AppTheme.numericStyle(
+                              fontSize: hasEntries ? 13 : 12,
+                              fontWeight: hasEntries
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: hasEntries
+                                  ? AppColors.textPrimary
+                                  : AppColors.textMuted,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      // Quick '+' button (accented on current hour or batch mode)
+                      PressableScale(
+                        onTap: () => onAddAtHour(hour),
+                        scale: 0.90,
+                        haptic: true,
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          width: isCurrentHour ? 26 : 23,
+                          height: isCurrentHour ? 26 : 23,
+                          decoration: BoxDecoration(
+                            color: pendingAction != null
+                                ? actionColor.withValues(alpha: 0.20)
+                                : isCurrentHour
+                                    ? AppColors.carbs.withValues(alpha: 0.16)
+                                    : hasEntries
+                                        ? const Color(0xFF1E222B)
+                                        : const Color(0xFF161820),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: pendingAction != null
+                                  ? actionColor
+                                  : isCurrentHour
+                                      ? AppColors.carbs.withValues(alpha: 0.65)
+                                      : Colors.white.withValues(
+                                          alpha: hasEntries ? 0.11 : 0.055,
+                                        ),
+                              width: pendingAction != null || isCurrentHour
+                                  ? 1.2
+                                  : 0.8,
+                            ),
+                            boxShadow: isCurrentHour && pendingAction == null
+                                ? [
+                                    BoxShadow(
+                                      color: AppColors.carbs
+                                          .withValues(alpha: 0.24),
+                                      blurRadius: 8,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Icon(
+                            pendingAction != null
+                                ? LucideIcons.arrowRight
+                                : LucideIcons.plus,
+                            size: isCurrentHour ? 14 : 13,
+                            color: pendingAction != null
+                                ? actionColor
+                                : isCurrentHour
+                                    ? AppColors.carbs
+                                    : hasEntries
+                                        ? AppColors.textSecondary
+                                        : AppColors.textMuted,
+                          ),
+                        ),
                       ),
-                  ],
+                      const SizedBox(width: 8),
+                      if (hasEntries)
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: _HourTotalsRow(
+                                kcal: hourKcal,
+                                proteinG: hourP,
+                                fatG: hourF,
+                                carbsG: hourC,
+                              ),
+                            ),
+                          ),
+                        )
+                      else if (isCurrentHour)
+                        Expanded(
+                          child: Container(
+                            height: 1.2,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(999),
+                              gradient: LinearGradient(
+                                colors: [
+                                  AppColors.carbs.withValues(alpha: 0.48),
+                                  AppColors.carbs.withValues(alpha: 0.02),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-                if (hourEntries.isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                if (isCurrentHour && hasEntries)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 34, top: 6, bottom: 2),
+                    child: Container(
+                      height: 1.2,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999),
+                        gradient: LinearGradient(
+                          colors: [
+                            AppColors.carbs.withValues(alpha: 0.42),
+                            AppColors.carbs.withValues(alpha: 0.02),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                if (hasEntries) ...[
+                  const SizedBox(height: 7),
                   for (final item in hourEntries)
                     Builder(
                       builder: (_) {
                         final isSelected = selectedIds.contains(item.id);
+                        final cardAccent =
+                            isCurrentHour ? AppColors.carbs : AppColors.calories;
                         String? recipePortionHint;
                         if (item.source == 'recipe' &&
                             item.recipeServingWeightG != null &&
@@ -1932,16 +2067,17 @@ class _HourlyTimelineList extends StatelessWidget {
                                 haptic: true,
                                 borderRadius: BorderRadius.circular(12),
                                 child: AnimatedContainer(
-                                  duration: MediaQuery.disableAnimationsOf(context)
-                                      ? Duration.zero
-                                      : const Duration(milliseconds: 180),
+                                  duration:
+                                      MediaQuery.disableAnimationsOf(context)
+                                          ? Duration.zero
+                                          : const Duration(milliseconds: 180),
                                   curve: Curves.easeOutCubic,
                                   decoration: BoxDecoration(
                                     color: isSelected
                                         ? AppColors.calories.withValues(
                                             alpha: 0.14,
                                           )
-                                        : const Color(0xFF16181E),
+                                        : const Color(0xFF151820),
                                     borderRadius: BorderRadius.circular(12),
                                     border: isSelected
                                         ? Border.all(
@@ -1950,147 +2086,188 @@ class _HourlyTimelineList extends StatelessWidget {
                                             width: 1.2,
                                           )
                                         : Border.all(
-                                            color: Colors.white.withValues(
-                                              alpha: 0.04,
+                                            color: cardAccent.withValues(
+                                              alpha: 0.16,
                                             ),
                                             width: 1,
                                           ),
                                   ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 9.5,
-                                    ),
-                                    child: Row(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(11),
+                                    child: Stack(
                                       children: [
-                                        if (isSelected)
-                                          Container(
-                                            width: 34,
-                                            height: 34,
-                                            decoration: BoxDecoration(
-                                              color: AppColors.calories,
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                            ),
-                                            child: const Icon(
-                                              LucideIcons.check,
-                                              size: 16,
-                                              color: AppColors.background,
-                                            ),
-                                          )
-                                        else
-                                          FoodCategoryAvatar(
-                                            name: item.displayName,
-                                            source: item.source,
-                                            category: item.category,
-                                            size: 34,
-                                            borderRadius: 10,
-                                          ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                item.displayName,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontSize: 14,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: AppColors.textPrimary,
-                                                  height: 1.18,
-                                                ),
-                                              ),
-                                              if (metaSubtitle != null) ...[
-                                                const SizedBox(height: 1.5),
-                                                Text(
-                                                  metaSubtitle,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 11.5,
-                                                    color: Color(0xFF94A3B8),
-                                                    height: 1.15,
+                                        Positioned(
+                                          left: 0,
+                                          top: 0,
+                                          bottom: 0,
+                                          width: 2.5,
+                                          child: ColoredBox(
+                                            color: isSelected
+                                                ? AppColors.calories
+                                                : cardAccent.withValues(
+                                                    alpha: 0.58,
                                                   ),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            13,
+                                            9.5,
+                                            12,
+                                            9.5,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              if (isSelected)
+                                                Container(
+                                                  width: 34,
+                                                  height: 34,
+                                                  decoration: BoxDecoration(
+                                                    color: AppColors.calories,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            10),
+                                                  ),
+                                                  child: const Icon(
+                                                    LucideIcons.check,
+                                                    size: 16,
+                                                    color: AppColors.background,
+                                                  ),
+                                                )
+                                              else
+                                                FoodCategoryAvatar(
+                                                  name: item.displayName,
+                                                  source: item.source,
+                                                  category: item.category,
+                                                  size: 34,
+                                                  borderRadius: 10,
                                                 ),
-                                              ],
-                                              const SizedBox(height: 4),
-                                              FittedBox(
-                                                fit: BoxFit.scaleDown,
-                                                alignment: Alignment.centerLeft,
-                                                child: Row(
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
                                                   mainAxisSize:
                                                       MainAxisSize.min,
                                                   children: [
                                                     Text(
-                                                      '${item.kcal.round()} kcal',
-                                                      style: AppTheme
-                                                          .numericStyle(
-                                                        fontSize: 11.5,
+                                                      item.displayName,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 14,
                                                         fontWeight:
                                                             FontWeight.w700,
-                                                        color:
-                                                            AppColors.calories,
+                                                        color: AppColors
+                                                            .textPrimary,
+                                                        height: 1.18,
                                                       ),
                                                     ),
-                                                    const SizedBox(width: 5.5),
-                                                    _MacroBadge(
-                                                      text:
-                                                          '${item.proteinG.round()}P',
-                                                      color: AppColors.protein,
-                                                    ),
-                                                    const SizedBox(width: 3.5),
-                                                    _MacroBadge(
-                                                      text:
-                                                          '${item.fatG.round()}L',
-                                                      color: AppColors.fat,
-                                                    ),
-                                                    const SizedBox(width: 3.5),
-                                                    _MacroBadge(
-                                                      text:
-                                                          '${item.carbsG.round()}G',
-                                                      color: AppColors.carbs,
-                                                    ),
-                                                    const SizedBox(width: 5.5),
-                                                    Text(
-                                                      quantityText,
-                                                      style: AppTheme
-                                                          .numericStyle(
-                                                        fontSize: 11.5,
-                                                        color:
-                                                            AppColors.textMuted,
+                                                    if (metaSubtitle !=
+                                                        null) ...[
+                                                      const SizedBox(
+                                                          height: 1.5),
+                                                      Text(
+                                                        metaSubtitle,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                          fontSize: 11.5,
+                                                          color:
+                                                              Color(0xFF94A3B8),
+                                                          height: 1.15,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                    const SizedBox(height: 4),
+                                                    FittedBox(
+                                                      fit: BoxFit.scaleDown,
+                                                      alignment:
+                                                          Alignment.centerLeft,
+                                                      child: Row(
+                                                        mainAxisSize:
+                                                            MainAxisSize.min,
+                                                        children: [
+                                                          Text(
+                                                            '${item.kcal.round()} kcal',
+                                                            style: AppTheme
+                                                                .numericStyle(
+                                                              fontSize: 11.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w700,
+                                                              color: AppColors
+                                                                  .calories,
+                                                            ),
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 5.5),
+                                                          _MacroBadge(
+                                                            text:
+                                                                '${item.proteinG.round()}P',
+                                                            color: AppColors
+                                                                .protein,
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 3.5),
+                                                          _MacroBadge(
+                                                            text:
+                                                                '${item.fatG.round()}L',
+                                                            color:
+                                                                AppColors.fat,
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 3.5),
+                                                          _MacroBadge(
+                                                            text:
+                                                                '${item.carbsG.round()}G',
+                                                            color:
+                                                                AppColors.carbs,
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 5.5),
+                                                          Text(
+                                                            quantityText,
+                                                            style: AppTheme
+                                                                .numericStyle(
+                                                              fontSize: 11.5,
+                                                              color: AppColors
+                                                                  .textMuted,
+                                                            ),
+                                                          ),
+                                                        ],
                                                       ),
                                                     ),
                                                   ],
                                                 ),
                                               ),
+                                              const SizedBox(width: 8),
+                                              PressableScale(
+                                                onTap: () => onEditItem(item),
+                                                scale: 0.90,
+                                                haptic: true,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                child: Container(
+                                                  width: 32,
+                                                  height: 32,
+                                                  alignment: Alignment.center,
+                                                  decoration:
+                                                      const BoxDecoration(
+                                                    color: Color(0xFF262932),
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                  child: const Icon(
+                                                    Icons.edit,
+                                                    size: 15,
+                                                    color:
+                                                        AppColors.textPrimary,
+                                                  ),
+                                                ),
+                                              ),
                                             ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        PressableScale(
-                                          onTap: () => onEditItem(item),
-                                          scale: 0.90,
-                                          haptic: true,
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                          child: Container(
-                                            width: 32,
-                                            height: 32,
-                                            alignment: Alignment.center,
-                                            decoration: const BoxDecoration(
-                                              color: Color(0xFF262932),
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: const Icon(
-                                              Icons.edit,
-                                              size: 15,
-                                              color: AppColors.textPrimary,
-                                            ),
                                           ),
                                         ),
                                       ],
@@ -2113,10 +2290,165 @@ class _HourlyTimelineList extends StatelessWidget {
   }
 }
 
+class _TimelineNodeDot extends StatelessWidget {
+  const _TimelineNodeDot({required this.hasEntries});
+
+  final bool hasEntries;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!hasEntries) {
+      return Container(
+        width: 9,
+        height: 9,
+        alignment: Alignment.center,
+        decoration: const BoxDecoration(
+          color: AppColors.background,
+          shape: BoxShape.circle,
+        ),
+        child: Container(
+          width: 6,
+          height: 6,
+          decoration: const BoxDecoration(
+            color: Color(0xFF3A3F4B),
+            shape: BoxShape.circle,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: 18,
+      height: 18,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: AppColors.calories.withValues(alpha: 0.18),
+        shape: BoxShape.circle,
+      ),
+      child: Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(
+          color: AppColors.calories,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: AppColors.background,
+            width: 1.4,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.calories.withValues(alpha: 0.45),
+              blurRadius: 6,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PulsingTimelineNode extends StatefulWidget {
+  const _PulsingTimelineNode({required this.color});
+
+  final Color color;
+
+  @override
+  State<_PulsingTimelineNode> createState() => _PulsingTimelineNodeState();
+}
+
+class _PulsingTimelineNodeState extends State<_PulsingTimelineNode>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1700),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (disableAnim) {
+      _controller.stop();
+      _controller.value = 0.5;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (_, __) {
+        final t = disableAnim
+            ? 0.5
+            : Curves.easeInOut.transform(_controller.value);
+        final haloScale = 0.88 + 0.24 * t;
+        final haloAlpha = 0.14 + 0.20 * t;
+
+        return SizedBox(
+          width: 24,
+          height: 24,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Transform.scale(
+                scale: haloScale,
+                child: Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: widget.color.withValues(alpha: haloAlpha),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+              Container(
+                width: 14,
+                height: 14,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: widget.color,
+                    width: 1.7,
+                  ),
+                ),
+                child: Container(
+                  width: 6.5,
+                  height: 6.5,
+                  decoration: BoxDecoration(
+                    color: widget.color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _TimelineRailPainter extends CustomPainter {
   const _TimelineRailPainter({
     required this.railX,
-    required this.pillCenterY,
+    required this.nodeCenterY,
     required this.drawTop,
     required this.drawBottom,
     required this.color,
@@ -2124,7 +2456,7 @@ class _TimelineRailPainter extends CustomPainter {
   });
 
   final double railX;
-  final double pillCenterY;
+  final double nodeCenterY;
   final bool drawTop;
   final bool drawBottom;
   final Color color;
@@ -2137,8 +2469,8 @@ class _TimelineRailPainter extends CustomPainter {
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.butt;
 
-    final startY = drawTop ? 0.0 : pillCenterY;
-    final endY = drawBottom ? size.height : pillCenterY;
+    final startY = drawTop ? 0.0 : nodeCenterY;
+    final endY = drawBottom ? size.height : nodeCenterY;
     if (endY > startY) {
       canvas.drawLine(Offset(railX, startY), Offset(railX, endY), paint);
     }
@@ -2147,7 +2479,7 @@ class _TimelineRailPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _TimelineRailPainter oldDelegate) {
     return oldDelegate.railX != railX ||
-        oldDelegate.pillCenterY != pillCenterY ||
+        oldDelegate.nodeCenterY != nodeCenterY ||
         oldDelegate.drawTop != drawTop ||
         oldDelegate.drawBottom != drawBottom ||
         oldDelegate.color != color ||

@@ -17,6 +17,7 @@ import 'package:malvifactor/features/more/presentation/network_server_screen.dar
 import 'package:malvifactor/features/profile/presentation/profile_screen.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/features/recipes/presentation/recipes_list_screen.dart';
+import 'package:malvifactor/shared/widgets/main_shell.dart';
 
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
@@ -95,10 +96,15 @@ class MoreScreen extends ConsumerWidget {
       body: FutureBuilder<String>(
         future: OtaUpdateService.getCurrentVersion(),
         builder: (context, versionSnap) {
-          final version = versionSnap.data ?? '1.11.2';
+          final version = versionSnap.data ?? '1.12.0';
 
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+            padding: const EdgeInsets.fromLTRB(
+              16,
+              6,
+              16,
+              kMainShellDomeListBottomPadding,
+            ),
             children: [
               // 1. Account Header
               Container(

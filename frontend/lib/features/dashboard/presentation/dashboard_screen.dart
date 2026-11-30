@@ -5,17 +5,92 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/pressable_scale.dart';
 import 'package:malvifactor/features/analytics/presentation/metric_detail_screen.dart';
+import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
+import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/dashboard/presentation/widgets/weekly_nutrition_card.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
+import 'package:malvifactor/features/journal/providers/journal_providers.dart';
+import 'package:malvifactor/features/profile/providers/profile_provider.dart';
+import 'package:malvifactor/features/strategy/presentation/checkin_flow_sheet.dart';
+import 'package:malvifactor/features/strategy/presentation/strategy_screen.dart';
 import 'package:malvifactor/shared/widgets/habit_day_detail_sheet.dart';
 import 'package:malvifactor/shared/widgets/macro_rings_card.dart';
+import 'package:malvifactor/shared/widgets/main_shell.dart';
 import 'package:malvifactor/shared/widgets/weight_entry_dialog.dart';
+
+/// Formats a local date concisely in French, e.g. `Lundi 30 nov.`.
+String formatFrenchDashboardDate(DateTime date) {
+  const weekdays = [
+    'Lundi',
+    'Mardi',
+    'Mercredi',
+    'Jeudi',
+    'Vendredi',
+    'Samedi',
+    'Dimanche',
+  ];
+  const months = [
+    'janv.',
+    'févr.',
+    'mars',
+    'avr.',
+    'mai',
+    'juin',
+    'juil.',
+    'août',
+    'sept.',
+    'oct.',
+    'nov.',
+    'déc.',
+  ];
+  final weekday = weekdays[(date.weekday - 1).clamp(0, 6)];
+  final month = months[(date.month - 1).clamp(0, 11)];
+  return '$weekday ${date.day} $month';
+}
+
+/// Builds a warm contextual French greeting (`Bonjour Axel` / `Bonsoir Axel`)
+/// from the user's `display_name`, falling back cleanly to `Bonjour` / `Bonsoir`.
+String formatDashboardGreeting({
+  required DateTime now,
+  String? displayName,
+}) {
+  final prefix = (now.hour >= 18 || now.hour < 4) ? 'Bonsoir' : 'Bonjour';
+  final raw = displayName?.trim() ?? '';
+  if (raw.isEmpty ||
+      raw.toLowerCase() == 'mode hors-ligne' ||
+      raw.toLowerCase() == 'utilisateur') {
+    return prefix;
+  }
+  final firstToken = raw.split(RegExp(r'\s+')).first.trim();
+  if (firstToken.isEmpty) return prefix;
+  final formattedName = firstToken == firstToken.toLowerCase()
+      ? '${firstToken[0].toUpperCase()}${firstToken.substring(1)}'
+      : firstToken;
+  return '$prefix $formattedName';
+}
+
+/// Computes remaining days until the next weekly check-in (`0` when due, `1` when Early).
+int computeDaysUntilCheckin({
+  required int checkinDay,
+  required bool isDue,
+  required bool isEarlyAvailable,
+  DateTime? now,
+}) {
+  if (isDue) return 0;
+  if (isEarlyAvailable) return 1;
+  final current = now ?? DateTime.now();
+  final todayWeekday = current.weekday - 1; // 0=Mon..6=Sun
+  var diff = (checkinDay - todayWeekday) % 7;
+  if (diff <= 0) diff += 7;
+  return diff;
+}
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -28,26 +103,124 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _openCheckinFromHeader(
+    BuildContext context,
+    WidgetRef ref,
+    StrategyData data,
+  ) async {
+    final accepted = await openCheckinFlowSheet(
+      context,
+      profile: data.profile,
+      preview: data.preview,
+      readOnlyRecap: false,
+    );
+    if (accepted == true) {
+      ref.invalidate(strategyProvider);
+      ref.invalidate(profileProvider);
+      ref.invalidate(dashboardProvider);
+      ref.invalidate(journalDayByDateProvider);
+      ref.invalidate(fullMetricContextProvider);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final dashboardAsync = ref.watch(dashboardProvider);
+    final strategyAsync = ref.watch(strategyProvider);
+    final authUser = ref.watch(authProvider).user;
+
+    final now = DateTime.now();
+    final dateSubtitle = formatFrenchDashboardDate(now);
+    final rawDisplayName = (authUser != null && authUser.id != 'offline-session')
+        ? authUser.displayName
+        : null;
+    final greeting = formatDashboardGreeting(
+      now: now,
+      displayName: rawDisplayName,
+    );
+
+    final strategyData = strategyAsync.valueOrNull;
+    final fallbackProfile = dashboardAsync.valueOrNull?.profile;
+
+    final bool checkinReady = strategyData?.preview.canCheckin ?? false;
+    final int? checkinDaysLeft;
+    if (strategyData != null) {
+      checkinDaysLeft = computeDaysUntilCheckin(
+        checkinDay: strategyData.profile.checkinDay,
+        isDue: strategyData.preview.isDue,
+        isEarlyAvailable: strategyData.preview.isEarlyAvailable,
+        now: now,
+      );
+    } else if (fallbackProfile != null) {
+      final d = computeDaysUntilCheckin(
+        checkinDay: fallbackProfile.checkinDay,
+        isDue: false,
+        isEarlyAvailable: false,
+        now: now,
+      );
+      checkinDaysLeft = d == 7 ? null : d;
+    } else {
+      checkinDaysLeft = null;
+    }
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'DASHBOARD',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.5,
-          ),
+        toolbarHeight: 64,
+        titleSpacing: 16,
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              dateSubtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+                height: 1.2,
+              ),
+            ),
+            const SizedBox(height: 1),
+            Text(
+              greeting,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 21,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.35,
+                color: AppColors.textPrimary,
+                height: 1.15,
+              ),
+            ),
+          ],
         ),
         actions: [
+          if (checkinReady && strategyData != null)
+            _DashboardCheckinPill(
+              isReady: true,
+              label: 'Check-in prêt ✨',
+              onTap: () => _openCheckinFromHeader(context, ref, strategyData),
+            )
+          else if (checkinDaysLeft != null && checkinDaysLeft > 0)
+            _DashboardCheckinPill(
+              isReady: false,
+              label: 'Check-in · J-$checkinDaysLeft',
+              onTap: () {
+                HapticFeedback.selectionClick();
+                ref.invalidate(strategyProvider);
+                context.go('/strategy');
+              },
+            ),
+          const SizedBox(width: 4),
           IconButton(
             tooltip: 'Ajouter une pesée',
             onPressed: () => showManualWeightDialog(context, ref),
             icon: const Icon(LucideIcons.scale, size: 20),
           ),
+          const SizedBox(width: 4),
         ],
       ),
       body: RefreshIndicator(
@@ -58,7 +231,12 @@ class DashboardScreen extends ConsumerWidget {
           skipLoadingOnRefresh: true,
           skipLoadingOnReload: true,
           loading: () => ListView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            padding: const EdgeInsets.fromLTRB(
+              16,
+              4,
+              16,
+              kMainShellSearchBarListBottomPadding,
+            ),
             children: const [
               SkeletonPulseBox(height: 280, borderRadius: 18),
               SizedBox(height: 20),
@@ -308,7 +486,12 @@ class _DashboardBody extends StatelessWidget {
     final logsThisWeek = last7Keys.where(logDaysSet.contains).length;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 4, 0, 24),
+      padding: const EdgeInsets.fromLTRB(
+        0,
+        4,
+        0,
+        kMainShellSearchBarListBottomPadding,
+      ),
       children: [
         SoftFadeIn(
           child: _NutritionCarousel(
@@ -908,6 +1091,94 @@ class _HabitHeatmapCard extends StatelessWidget {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DashboardCheckinPill extends StatelessWidget {
+  const _DashboardCheckinPill({
+    required this.isReady,
+    required this.label,
+    required this.onTap,
+  });
+
+  final bool isReady;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: PressableScale(
+        onTap: onTap,
+        scale: 0.95,
+        haptic: true,
+        borderRadius: BorderRadius.circular(999),
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 10.5, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            gradient: isReady
+                ? LinearGradient(
+                    colors: [
+                      AppColors.calories.withValues(alpha: 0.22),
+                      const Color(0xFF818CF8).withValues(alpha: 0.20),
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  )
+                : null,
+            color: isReady ? null : AppColors.surface,
+            border: Border.all(
+              color: isReady
+                  ? AppColors.calories.withValues(alpha: 0.52)
+                  : Colors.white.withValues(alpha: 0.09),
+              width: 1,
+            ),
+            boxShadow: isReady
+                ? [
+                    BoxShadow(
+                      color: AppColors.calories.withValues(alpha: 0.16),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!isReady) ...[
+                Container(
+                  width: 5.5,
+                  height: 5.5,
+                  decoration: BoxDecoration(
+                    color: AppColors.calories.withValues(alpha: 0.7),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: AppTheme.numericStyle(
+                  fontSize: 11.5,
+                  fontWeight: isReady ? FontWeight.w700 : FontWeight.w600,
+                  color: isReady
+                      ? const Color(0xFFE0F2FE)
+                      : AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

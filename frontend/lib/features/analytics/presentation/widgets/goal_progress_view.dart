@@ -212,7 +212,7 @@ class _GoalProgressDetailViewState
                     : 'Suivi basé sur votre ${isTrend ? 'tendance de poids' : 'poids brut'}.'));
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 92),
       children: [
         // Top toggle: Poids brut | Tendance de poids
         Container(

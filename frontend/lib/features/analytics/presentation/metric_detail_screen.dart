@@ -13,6 +13,7 @@ import 'package:malvifactor/features/analytics/providers/analytics_provider.dart
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/shared/widgets/habit_day_detail_sheet.dart';
+import 'package:malvifactor/shared/widgets/main_shell.dart';
 
 enum MetricCategory {
   expenditure,
@@ -141,7 +142,12 @@ class _MetricDetailScreenState extends ConsumerState<MetricDetailScreen> {
         final streak = _computeStreak(activeKeys);
 
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+          padding: const EdgeInsets.fromLTRB(
+            16,
+            8,
+            16,
+            kMainShellSearchBarListBottomPadding,
+          ),
           children: [
             Container(
               decoration: AppTheme.matteCardDecoration(),
