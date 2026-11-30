@@ -26,6 +26,7 @@ from app.services.tdee_engine import (
     compute_daily_tdee_series,
     get_target_history_rows,
     is_real_weekly_checkin_clause,
+    resolve_analytics_day_weight,
     upsert_target_history,
 )
 
@@ -266,6 +267,13 @@ async def get_analytics(
     )
     current_target_kcal: float | None = fallback_target_kcal
 
+    weight_pairs_by_day: dict[date, tuple[float, float | None]] = {
+        d: (w.weight_kg, w.trend_weight_kg) for d, w in weight_by_day.items()
+    }
+    latest_weight_date = (
+        max(weight_pairs_by_day.keys()) if weight_pairs_by_day else None
+    )
+
     points: list[AnalyticsPoint] = []
     for offset in range(days):
         day = start_date + timedelta(days=offset)
@@ -277,14 +285,18 @@ async def get_analytics(
                 current_target_kcal = round(history_rows[target_idx].target_kcal, 0)
             target_idx += 1
 
-        w_entry = weight_by_day.get(day)
+        weight_kg, trend_weight_kg = resolve_analytics_day_weight(
+            day=day,
+            weight_by_day=weight_pairs_by_day,
+            latest_weight_date=latest_weight_date,
+        )
         points.append(
             AnalyticsPoint(
                 date=day,
                 intake_kcal=intake_by_day.get(day, 0.0),
                 target_kcal=current_target_kcal,
-                weight_kg=w_entry.weight_kg if w_entry else None,
-                trend_weight_kg=w_entry.trend_weight_kg if w_entry else None,
+                weight_kg=weight_kg,
+                trend_weight_kg=trend_weight_kg,
                 estimated_tdee_kcal=tdee_series.daily_tdee.get(
                     day, tdee_series.latest_tdee_kcal
                 ),

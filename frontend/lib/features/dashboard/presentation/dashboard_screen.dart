@@ -143,8 +143,13 @@ class _DashboardBody extends StatelessWidget {
 
     final tdeeSpots = [
       for (var i = 0; i < last7Analytics.length; i++)
-        FlSpot(i.toDouble(), last7Analytics[i].estimatedTdeeKcal),
+        if (last7Analytics[i].estimatedTdeeKcal > 0)
+          FlSpot(i.toDouble(), last7Analytics[i].estimatedTdeeKcal),
     ];
+    final currentTdeeKcal =
+        (last7Analytics.isNotEmpty && last7Analytics.last.estimatedTdeeKcal > 0)
+            ? last7Analytics.last.estimatedTdeeKcal
+            : data.profile.currentTdeeKcal;
 
     final weightSpots = <FlSpot>[];
     for (var i = 0; i < last7Analytics.length; i++) {
@@ -332,7 +337,7 @@ class _DashboardBody extends StatelessWidget {
                         child: _InsightSparkCard(
                           title: 'Dépense (TDEE)',
                           subtitle: '7 derniers jours',
-                          value: '${data.profile.currentTdeeKcal.round()} kcal',
+                          value: '${currentTdeeKcal.round()} kcal',
                           color: AppColors.expenditure,
                           spots: tdeeSpots,
                           onTap: () => onOpenMetric(MetricCategory.expenditure),

@@ -176,18 +176,29 @@ class _BodyFatDetailViewState extends ConsumerState<BodyFatDetailView> {
     final weeklyRate =
         _computeBodyFatWeeklyRate(fatSeries.interpolatedSmoothed);
 
+    final lastKnownFatIdx = fatSeries.interpolatedSmoothed.lastIndexWhere(
+      (v) => v != null,
+    );
+    final firstKnownFatIdx = fatSeries.interpolatedSmoothed.indexWhere(
+      (v) => v != null,
+    );
     final horizonRows = [3, 7, 14, 30, 90].map((h) {
-      final hStart = math.max(0, points.length - h);
-      final slice = [
-        for (var i = hStart; i < points.length; i++)
-          if (fatSeries.interpolatedSmoothed[i] != null)
-            fatSeries.interpolatedSmoothed[i]!,
-      ];
-      final hasEnough = points.length >= h && slice.length >= 2;
+      final slice = <double>[];
+      if (lastKnownFatIdx >= 0) {
+        final hStart = math.max(0, lastKnownFatIdx - h);
+        for (var i = hStart; i <= lastKnownFatIdx; i++) {
+          final v = fatSeries.interpolatedSmoothed[i];
+          if (v != null) slice.add(v);
+        }
+      }
+      final hasEnough = firstKnownFatIdx >= 0 &&
+          lastKnownFatIdx >= 0 &&
+          firstKnownFatIdx <= lastKnownFatIdx - h &&
+          slice.length >= 2;
       final delta = hasEnough ? slice.last - slice.first : null;
       return HorizonRowData(
         label: '$h jours',
-        sparkValues: slice,
+        sparkValues: delta != null ? slice : const <double>[],
         delta: delta,
         deltaText: delta != null ? formatFrSignedDecimal(delta, 1, '%') : '--',
         stableThreshold: 0.05,

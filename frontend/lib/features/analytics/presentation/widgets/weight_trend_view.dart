@@ -163,17 +163,29 @@ class _WeightTrendDetailViewState extends ConsumerState<WeightTrendDetailView> {
         : null;
 
     final hasBackendWeightDeltas = widget.ctx.weightTrendDeltas.isNotEmpty;
+    final lastKnownTrendIdx = series.interpolatedTrend.lastIndexWhere(
+      (v) => v != null,
+    );
+    final firstKnownTrendIdx = series.interpolatedTrend.indexWhere(
+      (v) => v != null,
+    );
     final horizonRows = [3, 7, 14, 30, 90].map((h) {
-      final hStart = math.max(0, points.length - h - 1);
-      final slice = [
-        for (var i = hStart; i < points.length; i++)
-          if (series.interpolatedTrend[i] != null) series.interpolatedTrend[i]!,
-      ];
+      final slice = <double>[];
+      if (lastKnownTrendIdx >= 0) {
+        final hStart = math.max(0, lastKnownTrendIdx - h);
+        for (var i = hStart; i <= lastKnownTrendIdx; i++) {
+          final v = series.interpolatedTrend[i];
+          if (v != null) slice.add(v);
+        }
+      }
       double? delta;
       if (hasBackendWeightDeltas) {
         delta = widget.ctx.weightTrendDeltas[h];
       } else {
-        final hasEnough = points.length > h && slice.length >= 2;
+        final hasEnough = firstKnownTrendIdx >= 0 &&
+            lastKnownTrendIdx >= 0 &&
+            firstKnownTrendIdx <= lastKnownTrendIdx - h &&
+            slice.length >= 2;
         delta = hasEnough ? slice.last - slice.first : null;
       }
       return HorizonRowData(

@@ -1,7 +1,7 @@
 name: malvifactor
 description: Application personnelle de suivi nutritionnel et de calcul adaptatif du TDEE.
 publish_to: "none"
-version: 1.8.0+30
+version: 1.8.1+31
 
 environment:
   sdk: ">=3.5.0 <4.0.0"

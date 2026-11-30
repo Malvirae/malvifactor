@@ -148,7 +148,13 @@ class _GoalProgressDetailViewState
         final rawWeeks = remainingKg / weeklyRate;
         if (rawWeeks > 0) {
           final daysLeft = (rawWeeks * 7).round().clamp(1, 3650);
-          final eta = DateTime.now().add(Duration(days: daysLeft));
+          final anchorDate = allRecordedWeights.isNotEmpty
+              ? allRecordedWeights.last.key
+              : DateTime.now();
+          final rawEta = anchorDate.add(Duration(days: daysLeft));
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          final eta = rawEta.isBefore(today) ? today : rawEta;
           stabilityValue = DateFormat('d MMM yyyy', 'fr_FR').format(eta);
           stabilityDesc =
               'Date estimée pour atteindre ${formatFrDecimal(targetWeight, 1)} kg au rythme actuel.';

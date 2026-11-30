@@ -234,7 +234,11 @@ def interpolate_trend(
     weight_dates: list[date],
     weight_trends: list[float],
 ) -> float:
-    """Linearly interpolate EWMA trend weight on target_day from known weigh-in dates."""
+    """Linearly interpolate EWMA trend weight on target_day from known weigh-in dates.
+
+    Clamps to boundary values outside [weight_dates[0], weight_dates[-1]] for internal
+    TDEE span math only; never use this to fabricate chart points after the latest weigh-in.
+    """
     if not weight_dates:
         return 70.0
     if target_day <= weight_dates[0]:
@@ -251,6 +255,42 @@ def interpolate_trend(
     span = max((d1 - d0).days, 1)
     frac = (target_day - d0).days / float(span)
     return v0 + (v1 - v0) * frac
+
+
+def interpolate_trend_strict(
+    target_day: date,
+    weight_dates: list[date],
+    weight_trends: list[float],
+) -> float | None:
+    """Interpolate EWMA trend strictly between known weigh-ins (returns None outside bounds).
+
+    Returns None for any day strictly before the first weigh-in or strictly after
+    the latest weigh-in so chart curves never display an artificial flat tail.
+    """
+    if not weight_dates:
+        return None
+    if target_day < weight_dates[0] or target_day > weight_dates[-1]:
+        return None
+    return interpolate_trend(target_day, weight_dates, weight_trends)
+
+
+def resolve_analytics_day_weight(
+    *,
+    day: date,
+    weight_by_day: dict[date, tuple[float, float | None]],
+    latest_weight_date: date | None,
+) -> tuple[float | None, float | None]:
+    """Return (weight_kg, trend_weight_kg) for an analytics chart day.
+
+    Strictly returns (None, None) on unweighed days and for every day strictly
+    after `latest_weight_date` so chart series never exhibit an artificial flat tail.
+    """
+    if latest_weight_date is None or day > latest_weight_date:
+        return None, None
+    entry = weight_by_day.get(day)
+    if entry is None:
+        return None, None
+    return entry[0], entry[1]
 
 
 def compute_macro_targets_pure(
@@ -322,12 +362,20 @@ def simulate_daily_tdee_series_pure(
     start_date: date | None = None,
     window_days: int = DEFAULT_WINDOW_DAYS,
 ) -> DailyTdeeSeriesResult:
-    """Pure simulation of daily adaptive TDEE over completed past days (< ref_date).
+    """Pure causal simulation of daily adaptive TDEE up to ref_date (inclusive).
 
+    For each calendar day `eval_day` in `[sim_start, ref_date]`:
+    - Uses ONLY completed past nutrition days `[eval_day - window_days, eval_day - 1]`
+      (nutrition logged on `eval_day` itself is strictly excluded).
+    - Uses weigh-ins up to `eval_day` inclusive (morning weigh-in on `eval_day`
+      closes the energy balance of `eval_day - 1`).
+    - Guarantees strict day-to-day causality: `daily_tdee[J]` computed on `ref_date = J`
+      is identical to `daily_tdee[J]` computed on `ref_date = J + 1`, with no duplicated
+      flat tail on `ref_date`.
     - Uses dynamic valid-day threshold `0.50 * max(est_tdee, 1200.0)` evaluated at each day.
     - Returns explicit `algorithm_status` (`paused` / `updating` / `calibrated`).
-    - Computes exact `tdee_deltas` (anchored on `last_completed_day`) and
-      `weight_trend_deltas` (anchored on `latest_w_date`) for horizons `[3, 7, 14, 30, 90]`.
+    - Computes exact `tdee_deltas` (anchored on `ref_date`) and `weight_trend_deltas`
+      (anchored on `latest_w_date`) for horizons `[3, 7, 14, 30, 90]`.
     """
     last_completed_day = ref_date - timedelta(days=1)
     rounded_base_tdee = round(max(base_tdee, 0.0), 0)
@@ -354,7 +402,7 @@ def simulate_daily_tdee_series_pure(
                 past_val = interpolate_trend(past_w, weight_dates, weight_trends)
                 weight_trend_deltas[str(h)] = round(latest_val - past_val, 2)
 
-    latest_window_start = last_completed_day - timedelta(days=window_days - 1)
+    latest_window_start = ref_date - timedelta(days=window_days)
     w_lo_latest = bisect_left(weight_dates, latest_window_start)
     w_hi_latest = bisect_right(weight_dates, ref_date)
     weights_in_window_count = max(0, w_hi_latest - w_lo_latest)
@@ -398,25 +446,26 @@ def simulate_daily_tdee_series_pure(
         history_candidates.append(weight_dates[0])
     earliest_history_day = min(history_candidates) if history_candidates else None
 
-    sim_start_candidates: list[date] = [last_completed_day]
+    sim_start_candidates: list[date] = [ref_date]
     if food_dates:
         sim_start_candidates.append(food_dates[0])
     if weight_dates:
-        sim_start_candidates.append(min(weight_dates[0], last_completed_day))
+        sim_start_candidates.append(min(weight_dates[0], ref_date))
     if start_date is not None:
-        sim_start_candidates.append(min(start_date, last_completed_day))
+        sim_start_candidates.append(min(start_date, ref_date))
     sim_start = min(sim_start_candidates)
 
     est_tdee = float(rounded_base_tdee)
-    cur_day = sim_start
+    eval_day = sim_start
     ramp_denom = float(
         max(1, CALIBRATED_NUTRITION_DAYS - MIN_NUTRITION_DAYS_FOR_ADAPTATION)
     )
 
-    while cur_day <= last_completed_day:
-        w_start = cur_day - timedelta(days=window_days - 1)
+    while eval_day <= ref_date:
+        prev_day = eval_day - timedelta(days=1)
+        w_start = eval_day - timedelta(days=window_days)
         f_lo = bisect_left(food_dates, w_start)
-        f_hi = bisect_right(food_dates, cur_day)
+        f_hi = bisect_right(food_dates, prev_day)
 
         # Dynamic 50% threshold evaluated against the running est_tdee.
         min_valid_kcal = MIN_VALID_INTAKE_RATIO * max(est_tdee, 1200.0)
@@ -430,7 +479,7 @@ def simulate_daily_tdee_series_pure(
         n_days = len(valid_dates_win)
 
         if n_days >= MIN_NUTRITION_DAYS_FOR_ADAPTATION and len(weight_dates) >= 2:
-            weight_cutoff = min(cur_day + timedelta(days=1), ref_date)
+            weight_cutoff = eval_day
             w_hi = bisect_right(weight_dates, weight_cutoff)
             w_ext_lo = bisect_left(weight_dates, w_start - timedelta(days=7))
             w_in_win_lo = bisect_left(weight_dates, w_start)
@@ -441,9 +490,11 @@ def simulate_daily_tdee_series_pure(
                 and (w_hi - w_in_win_lo) >= 1
             )
             if has_weight_coverage:
+                causal_w_dates = weight_dates[:w_hi]
+                causal_w_trends = weight_trends[:w_hi]
                 first_food_day = valid_dates_win[0]
-                earliest_w = weight_dates[0]
-                latest_w = weight_dates[w_hi - 1]
+                earliest_w = causal_w_dates[0]
+                latest_w = causal_w_dates[-1]
 
                 t0_candidate = first_food_day - timedelta(days=1)
                 t0 = max(
@@ -457,8 +508,8 @@ def simulate_daily_tdee_series_pure(
                 days_span = (t1 - t0).days
                 if days_span >= 3:
                     avg_in = valid_sum / float(n_days)
-                    s_trend = interpolate_trend(t0, weight_dates, weight_trends)
-                    e_trend = interpolate_trend(t1, weight_dates, weight_trends)
+                    s_trend = interpolate_trend(t0, causal_w_dates, causal_w_trends)
+                    e_trend = interpolate_trend(t1, causal_w_dates, causal_w_trends)
                     raw_tdee = avg_in - (
                         ((e_trend - s_trend) * KCAL_PER_KG) / float(days_span)
                     )
@@ -478,11 +529,10 @@ def simulate_daily_tdee_series_pure(
                     step = max(-max_step, min(max_step, (raw_tdee - est_tdee) * alpha))
                     est_tdee = max(1000.0, est_tdee + step)
 
-        daily_tdee[cur_day] = round(est_tdee, 0)
-        cur_day += timedelta(days=1)
+        daily_tdee[eval_day] = round(est_tdee, 0)
+        eval_day += timedelta(days=1)
 
-    latest_tdee = round(est_tdee, 0)
-    daily_tdee[ref_date] = latest_tdee
+    latest_tdee = daily_tdee[ref_date]
 
     if start_date is not None and start_date < sim_start:
         fill_day = start_date
@@ -490,7 +540,8 @@ def simulate_daily_tdee_series_pure(
             daily_tdee[fill_day] = round(rounded_base_tdee, 0)
             fill_day += timedelta(days=1)
 
-    # Evaluate trailing 21-day summary against final est_tdee (50% threshold).
+    # Evaluate trailing 21-day summary against final est_tdee (50% threshold),
+    # strictly over completed past days [ref_date - 21d, ref_date - 1d] (excluding today).
     final_min_valid = MIN_VALID_INTAKE_RATIO * max(est_tdee, 1200.0)
     lo_latest = bisect_left(food_dates, latest_window_start)
     hi_latest = bisect_right(food_dates, last_completed_day)
@@ -527,12 +578,12 @@ def simulate_daily_tdee_series_pure(
         start_trend_21d = 70.0
         end_trend_21d = 70.0
 
-    # Exact TDEE deltas anchored on last_completed_day (not today which duplicates yesterday).
+    # Exact TDEE deltas anchored on ref_date (today's genuine computed TDEE).
     tdee_deltas: dict[str, float | None] = {str(h): None for h in HORIZON_DAYS}
-    if earliest_history_day is not None and last_completed_day in daily_tdee:
-        anchor_val = daily_tdee[last_completed_day]
+    if earliest_history_day is not None and ref_date in daily_tdee:
+        anchor_val = daily_tdee[ref_date]
         for h in HORIZON_DAYS:
-            past_day = last_completed_day - timedelta(days=h)
+            past_day = ref_date - timedelta(days=h)
             if (
                 earliest_history_day <= past_day
                 and past_day in daily_tdee

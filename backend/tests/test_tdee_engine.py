@@ -14,8 +14,10 @@ from app.services.tdee_math import (
     compute_ewma_daily_trends,
     compute_macro_targets_pure,
     compute_maintain_effective_rate,
+    interpolate_trend_strict,
     normalize_target_rate,
     resolve_algorithm_status,
+    resolve_analytics_day_weight,
     simulate_daily_tdee_series_pure,
 )
 
@@ -211,21 +213,148 @@ class TestAdaptiveTdeeSeriesAndDeltas(unittest.TestCase):
         self.assertIsNone(res.tdee_deltas["30"])
         self.assertIsNone(res.tdee_deltas["90"])
 
-        # Anchor must be last_completed_day (ref_date - 1), NOT ref_date
-        last_completed = ref_date - timedelta(days=1)
+        # Anchor must be ref_date (today's genuine computed TDEE, no duplicate of yesterday)
         expected_3d = round(
-            res.daily_tdee[last_completed]
-            - res.daily_tdee[last_completed - timedelta(days=3)],
+            res.daily_tdee[ref_date]
+            - res.daily_tdee[ref_date - timedelta(days=3)],
             1,
         )
         self.assertEqual(res.tdee_deltas["3"], expected_3d)
         self.assertGreater(res.tdee_deltas["3"], 0.0)
+        self.assertNotEqual(
+            res.daily_tdee[ref_date],
+            res.daily_tdee[ref_date - timedelta(days=1)],
+        )
 
         # Weight deltas: 3, 7, 14 valid (all 0.0), 30 & 90 None
         self.assertEqual(res.weight_trend_deltas["3"], 0.0)
         self.assertEqual(res.weight_trend_deltas["14"], 0.0)
         self.assertIsNone(res.weight_trend_deltas["30"])
         self.assertIsNone(res.weight_trend_deltas["90"])
+
+    def test_daily_tdee_is_strictly_causal_with_zero_retroactive_overwrite_or_flat_tail(
+        self,
+    ) -> None:
+        # Day J = Sunday 2026-06-28, Day J+1 = Monday 2026-06-29
+        day_j = date(2026, 6, 28)
+        day_j1 = day_j + timedelta(days=1)
+        start = day_j - timedelta(days=14)
+
+        # Intakes through Saturday (day_j - 1) and weights through Sunday morning (day_j)
+        intakes_j = [
+            (start + timedelta(days=i), 2550.0) for i in range(14)
+        ]
+        weights_j = {
+            start + timedelta(days=i): 80.0 for i in range(15)
+        }  # includes day_j
+
+        # Even if user already logged food ON day_j itself, it must be strictly excluded on ref_date=day_j
+        intakes_with_today = [*intakes_j, (day_j, 4200.0)]
+
+        res_j = simulate_daily_tdee_series_pure(
+            base_tdee=2100.0,
+            all_intake_rows=intakes_j,
+            weight_by_date=weights_j,
+            ref_date=day_j,
+        )
+        res_j_with_today = simulate_daily_tdee_series_pure(
+            base_tdee=2100.0,
+            all_intake_rows=intakes_with_today,
+            weight_by_date=weights_j,
+            ref_date=day_j,
+        )
+        self.assertEqual(res_j.daily_tdee, res_j_with_today.daily_tdee)
+        self.assertEqual(
+            res_j.valid_nutrition_days_21d,
+            res_j_with_today.valid_nutrition_days_21d,
+        )
+        self.assertEqual(res_j.valid_nutrition_days_21d, 14)
+
+        # Next day (Monday = day_j1): Sunday food (2550 kcal) is now completed and Monday weigh-in (79.9 kg) arrives
+        intakes_j1 = [*intakes_j, (day_j, 2550.0)]
+        weights_j1 = {**weights_j, day_j1: 79.9}
+
+        res_j1 = simulate_daily_tdee_series_pure(
+            base_tdee=2100.0,
+            all_intake_rows=intakes_j1,
+            weight_by_date=weights_j1,
+            ref_date=day_j1,
+        )
+
+        # 1. Every historical day up to day_j (inclusive) MUST stay bit-for-bit identical (zero retroactive shift)
+        for d, val in res_j.daily_tdee.items():
+            self.assertEqual(
+                res_j1.daily_tdee[d],
+                val,
+                f"Retroactive mismatch on {d}: expected {val}, got {res_j1.daily_tdee[d]}",
+            )
+
+        # 2. The last two points (day_j and day_j1) MUST evolve distinctly (zero duplicated flat tail)
+        self.assertGreater(res_j1.daily_tdee[day_j1], res_j1.daily_tdee[day_j])
+        self.assertEqual(res_j1.latest_tdee_kcal, res_j1.daily_tdee[day_j1])
+
+        # 3. Also verify causality when there was a weigh-in gap on day_j (last weigh-in on day_j - 2)
+        weights_gap_j = {
+            start + timedelta(days=i): 80.0 for i in range(13)
+        }  # stops at day_j - 2
+        weights_gap_j1 = {**weights_gap_j, day_j1: 79.6}
+        res_gap_j = simulate_daily_tdee_series_pure(
+            base_tdee=2100.0,
+            all_intake_rows=intakes_j,
+            weight_by_date=weights_gap_j,
+            ref_date=day_j,
+        )
+        res_gap_j1 = simulate_daily_tdee_series_pure(
+            base_tdee=2100.0,
+            all_intake_rows=intakes_j1,
+            weight_by_date=weights_gap_j1,
+            ref_date=day_j1,
+        )
+        self.assertEqual(res_gap_j1.daily_tdee[day_j], res_gap_j.daily_tdee[day_j])
+        self.assertNotEqual(res_gap_j1.daily_tdee[day_j1], res_gap_j1.daily_tdee[day_j])
+
+    def test_analytics_trend_weight_has_no_flat_tail_after_latest_weigh_in(self) -> None:
+        d1 = date(2026, 6, 10)
+        d2 = date(2026, 6, 12)  # 1-day gap on June 11
+        d3 = date(2026, 6, 14)  # latest weigh-in; today is June 16 (no weigh-in on June 15 or 16)
+        today = date(2026, 6, 16)
+
+        weight_by_day = {
+            d1: (80.0, 80.0),
+            d2: (79.6, 79.88),
+            d3: (79.2, 79.72),
+        }
+        latest_w = d3
+
+        # Days with real weigh-ins return their values
+        self.assertEqual(
+            resolve_analytics_day_weight(
+                day=d3, weight_by_day=weight_by_day, latest_weight_date=latest_w
+            ),
+            (79.2, 79.72),
+        )
+        # Days strictly AFTER latest_weight_date (June 15 & June 16) MUST return (None, None)
+        for after_day in (date(2026, 6, 15), today):
+            self.assertEqual(
+                resolve_analytics_day_weight(
+                    day=after_day,
+                    weight_by_day=weight_by_day,
+                    latest_weight_date=latest_w,
+                ),
+                (None, None),
+            )
+
+        # Strict interpolation interpolates between weigh-ins (June 11) but returns None before d1 or after d3
+        w_dates = [d1, d2, d3]
+        w_trends = [80.0, 79.88, 79.72]
+        self.assertIsNone(interpolate_trend_strict(date(2026, 6, 9), w_dates, w_trends))
+        self.assertAlmostEqual(
+            interpolate_trend_strict(date(2026, 6, 11), w_dates, w_trends),
+            79.94,
+            places=3,
+        )
+        self.assertIsNone(interpolate_trend_strict(date(2026, 6, 15), w_dates, w_trends))
+        self.assertIsNone(interpolate_trend_strict(today, w_dates, w_trends))
 
 
 class TestCheckinAvailability(unittest.TestCase):
