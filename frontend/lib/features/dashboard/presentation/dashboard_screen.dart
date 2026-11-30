@@ -327,13 +327,15 @@ class _DashboardBody extends StatelessWidget {
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 10),
-              SoftFadeIn(
-                delayMs: 40,
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: FadeSlideIn(
+                        delayMs: 0,
+                        offsetY: 16,
+                        duration: const Duration(milliseconds: 340),
                         child: _InsightSparkCard(
                           title: 'Dépense (TDEE)',
                           subtitle: '7 derniers jours',
@@ -343,8 +345,13 @@ class _DashboardBody extends StatelessWidget {
                           onTap: () => onOpenMetric(MetricCategory.expenditure),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FadeSlideIn(
+                        delayMs: 55,
+                        offsetY: 16,
+                        duration: const Duration(milliseconds: 340),
                         child: _GoalProgressInsightCard(
                           subtitle: goalProgressSubtitle,
                           progressRatio: goalProgressRatio,
@@ -353,18 +360,20 @@ class _DashboardBody extends StatelessWidget {
                               onOpenMetric(MetricCategory.goalProgress),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 10),
-              SoftFadeIn(
-                delayMs: 80,
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: FadeSlideIn(
+                        delayMs: 110,
+                        offsetY: 16,
+                        duration: const Duration(milliseconds: 340),
                         child: _InsightSparkCard(
                           title: 'Tendance de poids',
                           subtitle: '7 derniers jours',
@@ -377,8 +386,13 @@ class _DashboardBody extends StatelessWidget {
                               onOpenMetric(MetricCategory.weightTrend),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FadeSlideIn(
+                        delayMs: 165,
+                        offsetY: 16,
+                        duration: const Duration(milliseconds: 340),
                         child: _InsightSparkCard(
                           title: fatOrRawTitle,
                           subtitle: '7 derniers jours',
@@ -392,8 +406,8 @@ class _DashboardBody extends StatelessWidget {
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 22),
@@ -402,11 +416,13 @@ class _DashboardBody extends StatelessWidget {
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 10),
-              FadeSlideIn(
-                delayMs: 120,
-                child: Row(
-                  children: [
-                    Expanded(
+              Row(
+                children: [
+                  Expanded(
+                    child: FadeSlideIn(
+                      delayMs: 185,
+                      offsetY: 16,
+                      duration: const Duration(milliseconds: 340),
                       child: _HabitHeatmapCard(
                         title: 'Pesées',
                         subtitle: '30 derniers jours',
@@ -428,8 +444,13 @@ class _DashboardBody extends StatelessWidget {
                         },
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FadeSlideIn(
+                      delayMs: 240,
+                      offsetY: 16,
+                      duration: const Duration(milliseconds: 340),
                       child: _HabitHeatmapCard(
                         title: 'Journal alimentaire',
                         subtitle: '30 derniers jours',
@@ -452,8 +473,8 @@ class _DashboardBody extends StatelessWidget {
                         },
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -614,7 +635,9 @@ class _InsightSparkCard extends StatelessWidget {
 
     return PressableScale(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
+      scale: 0.96,
+      haptic: true,
+      borderRadius: BorderRadius.circular(18),
       child: Container(
         decoration: AppTheme.matteCardDecoration(),
         padding: const EdgeInsets.all(14),
@@ -725,7 +748,9 @@ class _GoalProgressInsightCard extends StatelessWidget {
     final ratio = progressRatio.clamp(0.0, 1.0);
     return PressableScale(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
+      scale: 0.96,
+      haptic: true,
+      borderRadius: BorderRadius.circular(18),
       child: Container(
         decoration: AppTheme.matteCardDecoration(),
         padding: const EdgeInsets.all(14),
@@ -753,7 +778,10 @@ class _GoalProgressInsightCard extends StatelessWidget {
               child: Center(
                 child: AnimatedMacroBar(
                   value: ratio,
+                  begin: 0.0,
                   minHeight: 8,
+                  duration: const Duration(milliseconds: 650),
+                  curve: Curves.easeOutQuart,
                   backgroundColor: AppColors.surfaceElevated,
                   color: AppColors.carbs,
                 ),
@@ -809,9 +837,11 @@ class _HabitHeatmapCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return PressableScale(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
+      scale: 0.96,
+      haptic: true,
+      borderRadius: BorderRadius.circular(18),
       child: Container(
         decoration: AppTheme.matteCardDecoration(),
         padding: const EdgeInsets.all(14),

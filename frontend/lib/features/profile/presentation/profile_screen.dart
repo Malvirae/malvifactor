@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 
@@ -140,8 +141,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       ),
       body: profileAsync.when(
-        loading: () => const Center(
-          child: CircularProgressIndicator(color: AppColors.calories),
+        loading: () => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          children: const [
+            ShimmerBox(height: 140, borderRadius: 18),
+            SizedBox(height: 12),
+            ShimmerBox(height: 180, borderRadius: 18),
+            SizedBox(height: 12),
+            ShimmerBox(height: 52, borderRadius: 14),
+          ],
         ),
         error: (error, _) => Center(
           child: Padding(

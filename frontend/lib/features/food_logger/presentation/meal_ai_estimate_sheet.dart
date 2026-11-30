@@ -11,6 +11,7 @@ import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 
 /// Merge newly dictated words onto existing text with a single separating space
@@ -635,15 +636,18 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final bottomPadding = computeEdgeToEdgeBottomPadding(
+      context,
+      closedExtra: 18,
+      minClosedPadding: 28,
+      keyboardExtra: 14,
+    );
     final maxHeight = MediaQuery.of(context).size.height * 0.90;
 
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
-      child: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(18, 12, 18, bottomPadding),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -732,8 +736,7 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildStepOne() {

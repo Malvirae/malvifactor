@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/admin/data/admin_repository.dart';
 import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
@@ -144,12 +145,18 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom,
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              12,
+              18,
+              computeEdgeToEdgeBottomPadding(
+                ctx,
+                closedExtra: 18,
+                minClosedPadding: 28,
+                keyboardExtra: 14,
+              ),
             ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -436,7 +443,6 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                   ),
                 ],
               ),
-            ),
           );
         },
       ),
@@ -795,8 +801,17 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
           ),
         ),
         body: overviewAsync.when(
-          loading: () => const Center(
-            child: CircularProgressIndicator(color: _kAdminAccent),
+          loading: () => ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: const [
+              ShimmerBox(height: 92, borderRadius: 18),
+              SizedBox(height: 12),
+              ShimmerBox(height: 112, borderRadius: 16),
+              SizedBox(height: 10),
+              ShimmerBox(height: 112, borderRadius: 16),
+              SizedBox(height: 10),
+              ShimmerBox(height: 112, borderRadius: 16),
+            ],
           ),
           error: (e, _) => Center(
             child: Padding(

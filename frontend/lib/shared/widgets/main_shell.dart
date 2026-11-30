@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -28,13 +29,30 @@ class MainShell extends ConsumerStatefulWidget {
   ConsumerState<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends ConsumerState<MainShell> {
+class _MainShellState extends ConsumerState<MainShell>
+    with SingleTickerProviderStateMixin {
   bool _otaChecked = false;
   bool _retryingConnection = false;
+  late int _lastTabIndex;
+  late final AnimationController _tabTransitionController;
+  late final Animation<double> _tabOpacity;
+  late final Animation<double> _tabScale;
 
   @override
   void initState() {
     super.initState();
+    _lastTabIndex = widget.navigationShell.currentIndex;
+    _tabTransitionController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 210),
+      value: 1.0,
+    );
+    final curved = CurvedAnimation(
+      parent: _tabTransitionController,
+      curve: Curves.easeOutCubic,
+    );
+    _tabOpacity = Tween<double>(begin: 0.90, end: 1.0).animate(curved);
+    _tabScale = Tween<double>(begin: 0.985, end: 1.0).animate(curved);
     if (OtaUpdateService.isSupported && !_otaChecked) {
       _otaChecked = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -43,6 +61,12 @@ class _MainShellState extends ConsumerState<MainShell> {
         }
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _tabTransitionController.dispose();
+    super.dispose();
   }
 
   Future<void> _handleRetryConnection() async {
@@ -71,6 +95,9 @@ class _MainShellState extends ConsumerState<MainShell> {
     }
 
     final isSameTab = index == widget.navigationShell.currentIndex;
+    if (!isSameTab) {
+      HapticFeedback.selectionClick();
+    }
     widget.navigationShell.goBranch(
       index,
       initialLocation: isSameTab,
@@ -83,6 +110,15 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final currentIndex = widget.navigationShell.currentIndex;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    if (_lastTabIndex != currentIndex) {
+      _lastTabIndex = currentIndex;
+      if (disableAnimations) {
+        _tabTransitionController.value = 1.0;
+      } else {
+        _tabTransitionController.forward(from: 0.0);
+      }
+    }
     final activeJournalDate = ref.watch(journalDateProvider);
     final showStrategyBadge = ref.watch(strategyCheckinBadgeProvider);
     final isOffline = ref.watch(isOfflineProvider);
@@ -105,7 +141,15 @@ class _MainShellState extends ConsumerState<MainShell> {
             child: MediaQuery.removePadding(
               context: context,
               removeTop: isOffline,
-              child: widget.navigationShell,
+              child: disableAnimations
+                  ? widget.navigationShell
+                  : FadeTransition(
+                      opacity: _tabOpacity,
+                      child: ScaleTransition(
+                        scale: _tabScale,
+                        child: widget.navigationShell,
+                      ),
+                    ),
             ),
           ),
         ],
@@ -263,6 +307,7 @@ class _NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = selected ? AppColors.textPrimary : AppColors.textMuted;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
@@ -271,47 +316,58 @@ class _NavItem extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(icon, color: color, size: 20),
-                if (showAlertBadge)
-                  Positioned(
-                    right: -7,
-                    top: -5,
-                    child: Container(
-                      width: 15,
-                      height: 15,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF59E0B),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.surface,
-                          width: 1.5,
+            AnimatedScale(
+              scale: selected ? 1.07 : 1.0,
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutBack,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(icon, color: color, size: 20),
+                  if (showAlertBadge)
+                    Positioned(
+                      right: -7,
+                      top: -5,
+                      child: Container(
+                        width: 15,
+                        height: 15,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF59E0B),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.surface,
+                            width: 1.5,
+                          ),
                         ),
-                      ),
-                      child: const Text(
-                        '!',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 9.5,
-                          height: 1.0,
-                          fontWeight: FontWeight.w900,
+                        child: const Text(
+                          '!',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.5,
+                            height: 1.0,
+                            fontWeight: FontWeight.w900,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 3),
-            Text(
-              label,
+            AnimatedDefaultTextStyle(
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
               style: TextStyle(
                 color: color,
                 fontSize: 11,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               ),
+              child: Text(label),
             ),
           ],
         ),

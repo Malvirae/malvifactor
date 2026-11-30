@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
@@ -133,7 +134,12 @@ class _BarcodeReviewSheetState extends ConsumerState<BarcodeReviewSheet> {
         20,
         14,
         20,
-        MediaQuery.of(context).viewInsets.bottom + 20,
+        computeEdgeToEdgeBottomPadding(
+          context,
+          closedExtra: 18,
+          minClosedPadding: 28,
+          keyboardExtra: 14,
+        ),
       ),
       child: SingleChildScrollView(
         child: Column(

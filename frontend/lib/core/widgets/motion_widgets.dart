@@ -1,9 +1,162 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+
+/// Edge-to-edge safe bottom padding for bottom sheets and docked bottom bars
+/// (Android 15+ / Pixel gesture navigation bar safe).
+///
+/// - Keyboard closed (`viewInsets.bottom == 0`): `max(minClosedPadding, viewPadding.bottom + closedExtra)`
+/// - Keyboard open (`viewInsets.bottom > 0`): `viewInsets.bottom + keyboardExtra`
+///   (never stacks `viewPadding.bottom` on top of the software keyboard).
+double computeEdgeToEdgeBottomPadding(
+  BuildContext context, {
+  double closedExtra = 14.0,
+  double minClosedPadding = 24.0,
+  double keyboardExtra = 10.0,
+}) {
+  final insetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+  final viewPaddingBottom = MediaQuery.viewPaddingOf(context).bottom;
+  if (insetsBottom > 0) {
+    return insetsBottom + keyboardExtra;
+  }
+  return math.max(minClosedPadding, viewPaddingBottom + closedExtra);
+}
+
+/// Custom OLED-styled sliding pill segmented control inspired by the Dashboard's
+/// `Consommé | Restant` pill toggle.
+///
+/// Renders a dark recessed rail with a hairline translucent border (`white @ 8%`),
+/// `3 px` inner padding, and an animated active pill sliding smoothly via
+/// [AnimatedAlign] (`240 ms`, `Curves.easeOutCubic`) + [HapticFeedback.selectionClick].
+class SlidingSegmentedControl extends StatelessWidget {
+  const SlidingSegmentedControl({
+    super.key,
+    required this.labels,
+    required this.selectedIndex,
+    required this.onChanged,
+    this.height = 44.0,
+    this.borderRadius = 22.0,
+    this.trackColor = AppColors.surface,
+    this.activePillColor = const Color(0xFFF3F4F6),
+    this.activeTextColor = AppColors.background,
+    this.inactiveTextColor = AppColors.textSecondary,
+    this.fontSize = 12.5,
+  }) : assert(labels.length >= 2);
+
+  final List<String> labels;
+  final int selectedIndex;
+  final ValueChanged<int> onChanged;
+  final double height;
+  final double borderRadius;
+  final Color trackColor;
+  final Color activePillColor;
+  final Color activeTextColor;
+  final Color inactiveTextColor;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = labels.length;
+    final clampedIndex = selectedIndex.clamp(0, count - 1);
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final alignX = count <= 1 ? 0.0 : -1.0 + (2.0 * clampedIndex / (count - 1));
+    final innerRadius = math.max(0.0, borderRadius - 3.0);
+
+    return Container(
+      height: height,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: trackColor,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.08),
+          width: 1,
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final slotWidth = constraints.maxWidth / count;
+          return Stack(
+            children: [
+              // Sliding active pill
+              AnimatedAlign(
+                alignment: Alignment(alignX, 0),
+                duration: disableAnim
+                    ? Duration.zero
+                    : const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                child: Container(
+                  width: slotWidth,
+                  height: double.infinity,
+                  decoration: BoxDecoration(
+                    color: activePillColor,
+                    borderRadius: BorderRadius.circular(innerRadius),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.25),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // Interactive labels
+              Row(
+                children: [
+                  for (var i = 0; i < count; i++)
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          if (i != clampedIndex) {
+                            HapticFeedback.selectionClick();
+                            onChanged(i);
+                          }
+                        },
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 5),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: AnimatedDefaultTextStyle(
+                                duration: disableAnim
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 200),
+                                curve: Curves.easeOutCubic,
+                                style: TextStyle(
+                                  fontSize: fontSize,
+                                  fontWeight: i == clampedIndex
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                  color: i == clampedIndex
+                                      ? activeTextColor
+                                      : inactiveTextColor,
+                                ),
+                                child: Text(
+                                  labels[i],
+                                  maxLines: 1,
+                                  softWrap: false,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
 
 /// Smoothly rolling numeric text with guaranteed `FontFeature.tabularFigures()`
 /// for rock-solid horizontal stability across calories, macros, weight, and TDEE.
@@ -333,23 +486,28 @@ class _ShimmerBoxState extends State<ShimmerBox>
   }
 }
 
-/// Smoothly animated linear progress bar (450 ms, `Curves.easeOutCubic`)
-/// respecting reduced motion settings.
+/// Smoothly animated linear progress bar respecting reduced motion settings.
+/// Supports explicit [begin] (defaults to `0.0` so bars smoothly fill from zero
+/// on first display) and configurable [duration] / [curve].
 class AnimatedMacroBar extends StatelessWidget {
   const AnimatedMacroBar({
     super.key,
     required this.value,
     required this.color,
+    this.begin = 0.0,
     this.minHeight = 5,
     this.backgroundColor = AppColors.surfaceElevated,
-    this.duration = const Duration(milliseconds: 450),
+    this.duration = const Duration(milliseconds: 520),
+    this.curve = Curves.easeOutQuart,
   });
 
   final double value;
   final Color color;
+  final double? begin;
   final double minHeight;
   final Color backgroundColor;
   final Duration duration;
+  final Curve curve;
 
   @override
   Widget build(BuildContext context) {
@@ -358,9 +516,9 @@ class AnimatedMacroBar extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
       child: TweenAnimationBuilder<double>(
-        tween: Tween<double>(end: clamped),
+        tween: Tween<double>(begin: begin ?? clamped, end: clamped),
         duration: disableAnimations ? Duration.zero : duration,
-        curve: Curves.easeOutCubic,
+        curve: curve,
         builder: (_, animatedValue, __) => LinearProgressIndicator(
           value: animatedValue,
           minHeight: minHeight,

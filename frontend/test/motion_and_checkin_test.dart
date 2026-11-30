@@ -86,5 +86,102 @@ void main() {
       await tester.tap(find.text('Tap me'));
       expect(tapped, isTrue);
     });
+
+    testWidgets('SlidingSegmentedControl switches segments smoothly and respects reduced motion',
+        (tester) async {
+      var selected = 0;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: MaterialApp(
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) => Center(
+                  child: SizedBox(
+                    width: 280,
+                    child: SlidingSegmentedControl(
+                      labels: const ['Recherche', 'Recettes', 'Ajout libre'],
+                      selectedIndex: selected,
+                      onChanged: (idx) => setState(() => selected = idx),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(selected, equals(0));
+      await tester.tap(find.text('Recettes'));
+      await tester.pumpAndSettle();
+      expect(selected, equals(1));
+
+      await tester.tap(find.text('Ajout libre'));
+      await tester.pumpAndSettle();
+      expect(selected, equals(2));
+    });
+  });
+
+  group('computeEdgeToEdgeBottomPadding', () {
+    testWidgets('clears Android gesture bar when keyboard is closed',
+        (tester) async {
+      double? result;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            viewPadding: EdgeInsets.only(bottom: 24),
+            viewInsets: EdgeInsets.zero,
+          ),
+          child: Builder(
+            builder: (context) {
+              result = computeEdgeToEdgeBottomPadding(context);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(result, equals(38.0));
+    });
+
+    testWidgets('applies minimum closed padding when viewPadding is zero',
+        (tester) async {
+      double? result;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            viewPadding: EdgeInsets.zero,
+            viewInsets: EdgeInsets.zero,
+          ),
+          child: Builder(
+            builder: (context) {
+              result = computeEdgeToEdgeBottomPadding(context);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(result, equals(24.0));
+    });
+
+    testWidgets('uses viewInsets without double-stacking viewPadding when keyboard is open',
+        (tester) async {
+      double? result;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            viewPadding: EdgeInsets.only(bottom: 24),
+            viewInsets: EdgeInsets.only(bottom: 320),
+          ),
+          child: Builder(
+            builder: (context) {
+              result = computeEdgeToEdgeBottomPadding(context);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(result, equals(330.0));
+    });
   });
 }

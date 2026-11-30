@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/barcode_review_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/barcode_scanner_screen.dart';
@@ -271,8 +272,17 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
         ],
       ),
       body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: AppColors.calories),
+          ? ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              children: const [
+                ShimmerBox(height: 128, borderRadius: 18),
+                SizedBox(height: 14),
+                ShimmerBox(height: 56, borderRadius: 12),
+                SizedBox(height: 12),
+                ShimmerBox(height: 56, borderRadius: 12),
+                SizedBox(height: 14),
+                ShimmerBox(height: 140, borderRadius: 16),
+              ],
             )
           : Form(
               key: _formKey,
@@ -800,7 +810,12 @@ class _IngredientPickerSheetState
             16,
             12,
             16,
-            MediaQuery.of(context).viewInsets.bottom + 16,
+            computeEdgeToEdgeBottomPadding(
+              context,
+              closedExtra: 14,
+              minClosedPadding: 24,
+              keyboardExtra: 12,
+            ),
           ),
           child: _selectedFood == null
               ? _buildSearchView(suggestionsAsync)
@@ -931,10 +946,15 @@ class _IngredientPickerSheetState
                     ),
                   )
                 : _loadingLocal && !hasAnyResult
-                    ? const Center(
-                        child: CircularProgressIndicator(
-                          color: AppColors.calories,
-                        ),
+                    ? ListView(
+                        padding: const EdgeInsets.only(top: 6, bottom: 16),
+                        children: const [
+                          ShimmerBox(height: 54, borderRadius: 12),
+                          SizedBox(height: 8),
+                          ShimmerBox(height: 54, borderRadius: 12),
+                          SizedBox(height: 8),
+                          ShimmerBox(height: 54, borderRadius: 12),
+                        ],
                       )
                     : !_loadingLocal && !_loadingOff && !hasAnyResult
                         ? const Center(
@@ -988,8 +1008,15 @@ class _IngredientPickerSheetState
             child: suggestionsAsync.when(
               skipLoadingOnRefresh: true,
               skipLoadingOnReload: true,
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.calories),
+              loading: () => ListView(
+                padding: const EdgeInsets.only(top: 6, bottom: 16),
+                children: const [
+                  ShimmerBox(height: 54, borderRadius: 12),
+                  SizedBox(height: 8),
+                  ShimmerBox(height: 54, borderRadius: 12),
+                  SizedBox(height: 8),
+                  ShimmerBox(height: 54, borderRadius: 12),
+                ],
               ),
               error: (_, __) => const Center(
                 child: Text(
@@ -1384,16 +1411,19 @@ class _IngredientQuantityEditSheetState
       Navigator.of(context).pop(_DraftIngredient(food: _food, quantityG: qty));
     }
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          12,
-          16,
-          MediaQuery.of(context).viewInsets.bottom + 16,
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        computeEdgeToEdgeBottomPadding(
+          context,
+          closedExtra: 16,
+          minClosedPadding: 26,
+          keyboardExtra: 14,
         ),
-        child: SingleChildScrollView(
+      ),
+      child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1534,7 +1564,6 @@ class _IngredientQuantityEditSheetState
             ],
           ),
         ),
-      ),
     );
   }
 }

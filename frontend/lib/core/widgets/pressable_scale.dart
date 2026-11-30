@@ -3,7 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
 
 export 'package:malvifactor/core/widgets/motion_widgets.dart'
-    show AnimatedMacroBar, AnimatedNumberText, FadeSlideIn, PressableScale, ShimmerBox;
+    show
+        AnimatedMacroBar,
+        AnimatedNumberText,
+        FadeSlideIn,
+        PressableScale,
+        ShimmerBox,
+        SlidingSegmentedControl,
+        computeEdgeToEdgeBottomPadding;
 
 /// Backward-compatible alias delegating to [ShimmerBox].
 class SkeletonPulseBox extends StatelessWidget {

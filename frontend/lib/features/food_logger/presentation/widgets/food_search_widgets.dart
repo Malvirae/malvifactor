@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
-import 'package:malvifactor/core/widgets/pressable_scale.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 
 class FoodSourceBadge extends StatelessWidget {
   const FoodSourceBadge({super.key, required this.source});
@@ -153,12 +156,11 @@ class FoodSearchResultRow extends StatelessWidget {
             ? '${quantityG.round()} g'
             : '${quantityG.toStringAsFixed(1)} g');
     final inlineMeta = _buildInlineMeta();
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     return InkWell(
       onTap: onTapRow,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6.5),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
           children: [
             FoodCategoryAvatar(
@@ -263,74 +265,9 @@ class FoodSearchResultRow extends StatelessWidget {
             if (trailingExtra != null) trailingExtra!,
             if (onQuickAdd != null) ...[
               const SizedBox(width: 8),
-              PressableScale(
-                onTap: onQuickAdd,
-                scale: 0.92,
-                haptic: false,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        color: basketCount > 0
-                            ? AppColors.calories.withValues(alpha: 0.18)
-                            : AppColors.surfaceElevated,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: basketCount > 0
-                              ? AppColors.calories
-                              : AppColors.border,
-                          width: 1.3,
-                        ),
-                      ),
-                      child: Icon(
-                        LucideIcons.plus,
-                        size: 16,
-                        color: basketCount > 0
-                            ? AppColors.calories
-                            : AppColors.textPrimary,
-                      ),
-                    ),
-                    if (basketCount > 0)
-                      Positioned(
-                        right: -4,
-                        top: -4,
-                        child: AnimatedSwitcher(
-                          duration: disableAnimations
-                              ? Duration.zero
-                              : const Duration(milliseconds: 180),
-                          transitionBuilder: (child, anim) => ScaleTransition(
-                            scale: CurvedAnimation(
-                              parent: anim,
-                              curve: Curves.easeOutBack,
-                            ),
-                            child: child,
-                          ),
-                          child: Container(
-                            key: ValueKey<int>(basketCount),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4.5,
-                              vertical: 1,
-                            ),
-                            decoration: const BoxDecoration(
-                              color: AppColors.carbs,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Text(
-                              '$basketCount',
-                              style: AppTheme.numericStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w900,
-                                color: AppColors.background,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+              _QuickAddMorphButton(
+                basketCount: basketCount,
+                onTap: onQuickAdd!,
               ),
             ] else ...[
               const SizedBox(width: 6),
@@ -347,14 +284,189 @@ class FoodSearchResultRow extends StatelessWidget {
   }
 }
 
-/// Hairline separator used between compact food rows.
+class _QuickAddMorphButton extends StatefulWidget {
+  const _QuickAddMorphButton({
+    required this.basketCount,
+    required this.onTap,
+  });
+
+  final int basketCount;
+  final VoidCallback onTap;
+
+  @override
+  State<_QuickAddMorphButton> createState() => _QuickAddMorphButtonState();
+}
+
+class _QuickAddMorphButtonState extends State<_QuickAddMorphButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _popController;
+  late final Animation<double> _popScale;
+  bool _justAdded = false;
+  Timer? _resetTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _popController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
+    _popScale = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.0, end: 1.18)
+            .chain(CurveTween(curve: Curves.easeOutCubic)),
+        weight: 42,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.18, end: 1.0)
+            .chain(CurveTween(curve: Curves.easeOutBack)),
+        weight: 58,
+      ),
+    ]).animate(_popController);
+  }
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    _popController.dispose();
+    super.dispose();
+  }
+
+  void _handleTap() {
+    HapticFeedback.lightImpact();
+    widget.onTap();
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (disableAnim) return;
+
+    _resetTimer?.cancel();
+    setState(() => _justAdded = true);
+    _popController.forward(from: 0.0);
+    _resetTimer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) {
+        setState(() => _justAdded = false);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final activeGreen = _justAdded;
+    final inBasket = widget.basketCount > 0;
+
+    return PressableScale(
+      onTap: _handleTap,
+      scale: 0.90,
+      haptic: false,
+      borderRadius: BorderRadius.circular(999),
+      child: ScaleTransition(
+        scale:
+            disableAnimations ? const AlwaysStoppedAnimation(1.0) : _popScale,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            AnimatedContainer(
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: activeGreen
+                    ? AppColors.carbs.withValues(alpha: 0.22)
+                    : (inBasket
+                        ? AppColors.calories.withValues(alpha: 0.16)
+                        : AppColors.surfaceElevated),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: activeGreen
+                      ? AppColors.carbs
+                      : (inBasket
+                          ? AppColors.calories.withValues(alpha: 0.75)
+                          : Colors.white.withValues(alpha: 0.10)),
+                  width: 1.2,
+                ),
+              ),
+              child: AnimatedSwitcher(
+                duration: disableAnimations
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                transitionBuilder: (child, anim) => ScaleTransition(
+                  scale: CurvedAnimation(
+                    parent: anim,
+                    curve: Curves.easeOutBack,
+                  ),
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: activeGreen
+                    ? const Icon(
+                        Icons.check_rounded,
+                        key: ValueKey<String>('check'),
+                        size: 17,
+                        color: AppColors.carbs,
+                      )
+                    : Icon(
+                        LucideIcons.plus,
+                        key: const ValueKey<String>('plus'),
+                        size: 16,
+                        color: inBasket
+                            ? AppColors.calories
+                            : AppColors.textPrimary,
+                      ),
+              ),
+            ),
+            if (inBasket && !activeGreen)
+              Positioned(
+                right: -4,
+                top: -4,
+                child: AnimatedSwitcher(
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  transitionBuilder: (child, anim) => ScaleTransition(
+                    scale: CurvedAnimation(
+                      parent: anim,
+                      curve: Curves.easeOutBack,
+                    ),
+                    child: child,
+                  ),
+                  child: Container(
+                    key: ValueKey<int>(widget.basketCount),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4.5,
+                      vertical: 1,
+                    ),
+                    decoration: const BoxDecoration(
+                      color: AppColors.carbs,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      '${widget.basketCount}',
+                      style: AppTheme.numericStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.background,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Hairline OLED separator (`white @ 5%`) used inside food section cards.
 const Widget kCompactFoodDivider = Divider(
   height: 1,
   thickness: 0.6,
-  color: Colors.white10,
+  color: Color(0x0DFFFFFF),
 );
 
-/// Categorized MacroFactor-style search section: Top 5 by default + "Voir X de plus" toggle.
+/// Categorized MacroFactor-style search section wrapped in an OLED Dashboard-matched card.
 class GroupedSearchSectionWidget<T> extends StatelessWidget {
   const GroupedSearchSectionWidget({
     super.key,
@@ -391,13 +503,13 @@ class GroupedSearchSectionWidget<T> extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
           child: Row(
             children: [
               Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 14.5,
+                  fontSize: 13.5,
                   fontWeight: FontWeight.w800,
                   color: AppColors.textPrimary,
                 ),
@@ -426,11 +538,9 @@ class GroupedSearchSectionWidget<T> extends StatelessWidget {
                     child: Text(
                       expanded ? 'Voir moins' : 'Voir $hiddenCount de plus',
                       style: const TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: AppColors.calories,
-                        decoration: TextDecoration.underline,
-                        decorationColor: AppColors.calories,
                       ),
                     ),
                   ),
@@ -439,30 +549,41 @@ class GroupedSearchSectionWidget<T> extends StatelessWidget {
           ),
         ),
         if (visibleItems.isNotEmpty)
-          AnimatedSize(
-            duration: disableAnimations
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < visibleItems.length; i++) ...[
-                  if (i > 0) kCompactFoodDivider,
-                  itemBuilder(context, visibleItems[i]),
-                ],
-              ],
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Container(
+              decoration: AppTheme.matteCardDecoration(borderRadius: 16),
+              clipBehavior: Clip.antiAlias,
+              child: AnimatedSize(
+                duration: disableAnimations
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < visibleItems.length; i++) ...[
+                      if (i > 0) kCompactFoodDivider,
+                      itemBuilder(context, visibleItems[i]),
+                    ],
+                  ],
+                ),
+              ),
             ),
           )
         else if (isLoading)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(14, 4, 14, 10),
-            child: Text(
-              'Recherche sur Open Food Facts...',
-              style: TextStyle(
-                fontSize: 12,
-                color: AppColors.textMuted,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Container(
+              decoration: AppTheme.matteCardDecoration(borderRadius: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              child: const Text(
+                'Recherche sur Open Food Facts...',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                ),
               ),
             ),
           ),

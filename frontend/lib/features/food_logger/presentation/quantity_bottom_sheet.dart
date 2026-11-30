@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
@@ -188,7 +189,12 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
         20,
         14,
         20,
-        MediaQuery.of(context).viewInsets.bottom + 20,
+        computeEdgeToEdgeBottomPadding(
+          context,
+          closedExtra: 18,
+          minClosedPadding: 28,
+          keyboardExtra: 14,
+        ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,

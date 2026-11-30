@@ -41,6 +41,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
   late final PageController _weekPageController;
   late int _displayedPage;
   late int _displayedWeekPage;
+  int _dateSlideDirection = 1;
 
   bool _isSyncingPageControllers = false;
   int? _programmaticDayTargetPage;
@@ -167,6 +168,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     final rounded = rawPage.round();
     if (rounded == _displayedPage) return;
 
+    _dateSlideDirection = rounded > _displayedPage ? 1 : -1;
     _displayedPage = rounded;
     final nextDate = _dateForPage(rounded);
     HapticFeedback.selectionClick();
@@ -194,6 +196,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     }
     if (index == _displayedPage) return;
 
+    _dateSlideDirection = index > _displayedPage ? 1 : -1;
     _displayedPage = index;
     final nextDate = _dateForPage(index);
     if (_selectedIds.isNotEmpty) {
@@ -230,6 +233,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
         : journalAddDays(targetMonday, currentWeekday - 1);
     final targetDayPage = _pageForDate(targetDate);
 
+    _dateSlideDirection = targetDayPage >= _displayedPage ? 1 : -1;
     _displayedPage = targetDayPage;
     HapticFeedback.selectionClick();
     if (_selectedIds.isNotEmpty) {
@@ -251,6 +255,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
     if (_selectedIds.isNotEmpty) {
       setState(() => _selectedIds.clear());
+    }
+    if (targetDayPage != _displayedPage) {
+      _dateSlideDirection = targetDayPage > _displayedPage ? 1 : -1;
     }
     _displayedPage = targetDayPage;
     _displayedWeekPage = targetWeekPage;
@@ -594,7 +601,12 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                 20,
                 16,
                 20,
-                MediaQuery.of(ctx).viewInsets.bottom + 20,
+                computeEdgeToEdgeBottomPadding(
+                  ctx,
+                  closedExtra: 18,
+                  minClosedPadding: 28,
+                  keyboardExtra: 14,
+                ),
               ),
               child: SingleChildScrollView(
                 child: Column(
@@ -909,6 +921,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       }
       final dayDelta = (targetDayPage - _displayedPage).abs();
       final weekDelta = (targetWeekPage - _displayedWeekPage).abs();
+      if (targetDayPage != _displayedPage) {
+        _dateSlideDirection = targetDayPage > _displayedPage ? 1 : -1;
+      }
       _displayedPage = targetDayPage;
       _displayedWeekPage = targetWeekPage;
       _schedulePrefetch(next);
@@ -961,65 +976,104 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
         backgroundColor: headerSurfaceColor,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        title: isToday
-            ? Text(
-                headerTitle,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.4,
+        title: ClipRect(
+          child: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            layoutBuilder: (currentChild, previousChildren) => Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                ...previousChildren,
+                if (currentChild != null) currentChild,
+              ],
+            ),
+            transitionBuilder: (child, anim) {
+              final isIncoming = child.key == ValueKey<String>(selectedKey);
+              final beginDx = isIncoming
+                  ? 0.18 * _dateSlideDirection
+                  : -0.18 * _dateSlideDirection;
+              return SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(beginDx, 0),
+                  end: Offset.zero,
+                ).animate(anim),
+                child: FadeTransition(
+                  opacity: anim,
+                  child: child,
                 ),
-              )
-            : InkWell(
-                onTap: () => _navigateToDate(todayDate),
-                borderRadius: BorderRadius.circular(10),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 4,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          headerTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.3,
-                          ),
-                        ),
+              );
+            },
+            child: KeyedSubtree(
+              key: ValueKey<String>(selectedKey),
+              child: isToday
+                  ? Text(
+                      headerTitle,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
                       ),
-                      const SizedBox(width: 8),
-                      Container(
+                    )
+                  : InkWell(
+                      onTap: () => _navigateToDate(todayDate),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
+                          horizontal: 2,
+                          vertical: 4,
                         ),
-                        decoration: BoxDecoration(
-                          color: AppColors.calories.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: AppColors.calories.withValues(alpha: 0.4),
-                            width: 0.8,
-                          ),
-                        ),
-                        child: const Text(
-                          'Aujourd’hui',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.calories,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                headerTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.calories.withValues(
+                                  alpha: 0.14,
+                                ),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: AppColors.calories.withValues(
+                                    alpha: 0.4,
+                                  ),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: const Text(
+                                'Aujourd’hui',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.calories,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
+                    ),
+            ),
+          ),
+        ),
         actions: [
           IconButton(
             tooltip: 'Choisir une date',
@@ -1769,8 +1823,10 @@ class _HourlyTimelineList extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    InkWell(
+                    PressableScale(
                       onTap: () => onAddAtHour(hour),
+                      scale: 0.90,
+                      haptic: true,
                       borderRadius: BorderRadius.circular(999),
                       child: Container(
                         width: 23,
@@ -1870,23 +1926,36 @@ class _HourlyTimelineList extends StatelessWidget {
                                 ),
                               ),
                               onDismissed: (_) => onDeleteItem(item),
-                              child: Material(
-                                color: isSelected
-                                    ? AppColors.calories.withValues(alpha: 0.14)
-                                    : const Color(0xFF16181E),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  side: isSelected
-                                      ? BorderSide(
-                                          color: AppColors.calories
-                                              .withValues(alpha: 0.65),
-                                          width: 1.2,
-                                        )
-                                      : BorderSide.none,
-                                ),
-                                child: InkWell(
-                                  onTap: () => onToggleSelect(item),
-                                  borderRadius: BorderRadius.circular(12),
+                              child: PressableScale(
+                                onTap: () => onToggleSelect(item),
+                                scale: 0.97,
+                                haptic: true,
+                                borderRadius: BorderRadius.circular(12),
+                                child: AnimatedContainer(
+                                  duration: MediaQuery.disableAnimationsOf(context)
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 180),
+                                  curve: Curves.easeOutCubic,
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? AppColors.calories.withValues(
+                                            alpha: 0.14,
+                                          )
+                                        : const Color(0xFF16181E),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: isSelected
+                                        ? Border.all(
+                                            color: AppColors.calories
+                                                .withValues(alpha: 0.65),
+                                            width: 1.2,
+                                          )
+                                        : Border.all(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.04,
+                                            ),
+                                            width: 1,
+                                          ),
+                                  ),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 12,
@@ -2003,8 +2072,10 @@ class _HourlyTimelineList extends StatelessWidget {
                                           ),
                                         ),
                                         const SizedBox(width: 8),
-                                        InkWell(
+                                        PressableScale(
                                           onTap: () => onEditItem(item),
+                                          scale: 0.90,
+                                          haptic: true,
                                           borderRadius:
                                               BorderRadius.circular(999),
                                           child: Container(

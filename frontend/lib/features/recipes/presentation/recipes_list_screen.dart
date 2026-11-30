@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
 import 'package:malvifactor/features/recipes/presentation/recipe_editor_screen.dart';
@@ -73,8 +74,17 @@ class RecipesListScreen extends ConsumerWidget {
         ],
       ),
       body: recipesAsync.when(
-        loading: () => const Center(
-          child: CircularProgressIndicator(color: AppColors.calories),
+        loading: () => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+          children: const [
+            ShimmerBox(height: 82, borderRadius: 16),
+            SizedBox(height: 10),
+            ShimmerBox(height: 82, borderRadius: 16),
+            SizedBox(height: 10),
+            ShimmerBox(height: 82, borderRadius: 16),
+            SizedBox(height: 10),
+            ShimmerBox(height: 82, borderRadius: 16),
+          ],
         ),
         error: (e, _) => Center(child: Text('Erreur : $e')),
         data: (recipes) {

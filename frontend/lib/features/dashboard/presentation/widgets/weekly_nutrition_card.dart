@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 
 /// MacroFactor-style Weekly Nutrition module (page 2 of the Dashboard carousel).
@@ -290,27 +291,19 @@ class _WeeklyNutritionCardState extends State<WeeklyNutritionCard> {
             ),
             const SizedBox(height: 12),
             Center(
-              child: Container(
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _WeeklyModePill(
-                      label: 'Consommé',
-                      selected: !_showRemaining,
-                      onTap: () => setState(() => _showRemaining = false),
-                    ),
-                    _WeeklyModePill(
-                      label: 'Restant',
-                      selected: _showRemaining,
-                      onTap: () => setState(() => _showRemaining = true),
-                    ),
-                  ],
+              child: SizedBox(
+                width: 214,
+                child: SlidingSegmentedControl(
+                  labels: const ['Consommé', 'Restant'],
+                  selectedIndex: _showRemaining ? 1 : 0,
+                  height: 36,
+                  borderRadius: 999,
+                  trackColor: AppColors.surfaceElevated,
+                  activePillColor: AppColors.textPrimary,
+                  activeTextColor: AppColors.background,
+                  inactiveTextColor: AppColors.textSecondary,
+                  fontSize: 12,
+                  onChanged: (idx) => setState(() => _showRemaining = idx == 1),
                 ),
               ),
             ),
@@ -486,7 +479,7 @@ class _VerticalMacroGauge extends StatelessWidget {
     final barHeightPx = math.max(0.0, _trackHeight * (barTopFrac - barBottomFrac));
     final animDuration = disableAnimations
         ? Duration.zero
-        : const Duration(milliseconds: 220);
+        : const Duration(milliseconds: 260);
 
     return Container(
       width: _trackWidth,
@@ -498,36 +491,51 @@ class _VerticalMacroGauge extends StatelessWidget {
         borderRadius: BorderRadius.circular(4.5),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          // Target 100% reference line at 85% height (15% from top)
-          Positioned(
-            top: _trackHeight * (1.0 - _targetLineFraction),
-            left: 0,
-            right: 0,
-            child: Container(
-              height: 1.2,
-              color: Colors.white.withValues(alpha: isMutedFuture ? 0.14 : 0.28),
-            ),
-          ),
-          // Animated centered inner gauge bar
-          AnimatedPositioned(
-            duration: animDuration,
-            curve: Curves.easeOutCubic,
-            left: 5,
-            right: 5,
-            bottom: barBottomPx,
-            height: barHeightPx,
-            child: AnimatedContainer(
-              duration: animDuration,
-              curve: Curves.easeOutCubic,
-              decoration: BoxDecoration(
-                color: barColor,
-                borderRadius: BorderRadius.circular(2.5),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0.0, end: 1.0),
+        duration: disableAnimations
+            ? Duration.zero
+            : const Duration(milliseconds: 520),
+        curve: Curves.easeOutQuart,
+        builder: (_, revealFactor, __) {
+          final currentHeight = barHeightPx * revealFactor;
+          final currentBottom = showRemaining
+              ? (_trackHeight * _targetLineFraction) - currentHeight
+              : barBottomPx;
+          return Stack(
+            children: [
+              // Target 100% reference line at 85% height (15% from top)
+              Positioned(
+                top: _trackHeight * (1.0 - _targetLineFraction),
+                left: 0,
+                right: 0,
+                child: Container(
+                  height: 1.2,
+                  color: Colors.white.withValues(
+                    alpha: isMutedFuture ? 0.14 : 0.28,
+                  ),
+                ),
               ),
-            ),
-          ),
-        ],
+              // Animated centered inner gauge bar
+              AnimatedPositioned(
+                duration: animDuration,
+                curve: Curves.easeOutCubic,
+                left: 5,
+                right: 5,
+                bottom: currentBottom.clamp(0.0, _trackHeight),
+                height: currentHeight.clamp(0.0, _trackHeight),
+                child: AnimatedContainer(
+                  duration: animDuration,
+                  curve: Curves.easeOutCubic,
+                  decoration: BoxDecoration(
+                    color: barColor,
+                    borderRadius: BorderRadius.circular(2.5),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -644,47 +652,6 @@ class _RightMacroSummaryBlock extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _WeeklyModePill extends StatelessWidget {
-  const _WeeklyModePill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.textPrimary : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: selected ? AppColors.background : AppColors.textSecondary,
-          ),
         ),
       ),
     );

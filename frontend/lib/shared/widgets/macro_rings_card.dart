@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
@@ -75,11 +74,11 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
                   width: 164,
                   height: 148,
                   child: TweenAnimationBuilder<double>(
-                    tween: Tween<double>(end: kcalProgress),
+                    tween: Tween<double>(begin: 0.0, end: kcalProgress),
                     duration: MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
-                        : const Duration(milliseconds: 450),
-                    curve: Curves.easeOutCubic,
+                        : const Duration(milliseconds: 650),
+                    curve: Curves.easeOutQuart,
                     builder: (_, animatedProgress, child) => CustomPaint(
                       painter: _CalorieArcPainter(
                         progress: animatedProgress,
@@ -97,7 +96,8 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
                           children: [
                             AnimatedNumberText(
                               value: centerValue.toDouble(),
-                              duration: const Duration(milliseconds: 420),
+                              duration: const Duration(milliseconds: 480),
+                              curve: Curves.easeOutQuart,
                               formatter: (v) => '${v.round()}',
                               style: AppTheme.numericStyle(
                                 fontSize: 32,
@@ -107,18 +107,34 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
                                     : AppColors.textPrimary,
                               ),
                             ),
-                            AnimatedSwitcher(
-                              duration: MediaQuery.disableAnimationsOf(context)
-                                  ? Duration.zero
-                                  : const Duration(milliseconds: 200),
-                              switchInCurve: Curves.easeOutCubic,
-                              child: Text(
-                                centerLabel,
-                                key: ValueKey<String>(centerLabel),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                  color: AppColors.textSecondary,
+                            ClipRect(
+                              child: AnimatedSwitcher(
+                                duration: MediaQuery.disableAnimationsOf(context)
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 220),
+                                switchInCurve: Curves.easeOutCubic,
+                                switchOutCurve: Curves.easeInCubic,
+                                transitionBuilder: (child, anim) => SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: Offset(
+                                      0,
+                                      _showRemaining ? 0.35 : -0.35,
+                                    ),
+                                    end: Offset.zero,
+                                  ).animate(anim),
+                                  child: FadeTransition(
+                                    opacity: anim,
+                                    child: child,
+                                  ),
+                                ),
+                                child: Text(
+                                  centerLabel,
+                                  key: ValueKey<String>(centerLabel),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.textSecondary,
+                                  ),
                                 ),
                               ),
                             ),
@@ -177,27 +193,19 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
           ),
           if (widget.fillHeight) const Spacer() else const SizedBox(height: 16),
           Center(
-            child: Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceElevated,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _ModePill(
-                    label: 'Consommé',
-                    selected: !_showRemaining,
-                    onTap: () => setState(() => _showRemaining = false),
-                  ),
-                  _ModePill(
-                    label: 'Restant',
-                    selected: _showRemaining,
-                    onTap: () => setState(() => _showRemaining = true),
-                  ),
-                ],
+            child: SizedBox(
+              width: 214,
+              child: SlidingSegmentedControl(
+                labels: const ['Consommé', 'Restant'],
+                selectedIndex: _showRemaining ? 1 : 0,
+                height: 36,
+                borderRadius: 999,
+                trackColor: AppColors.surfaceElevated,
+                activePillColor: AppColors.textPrimary,
+                activeTextColor: AppColors.background,
+                inactiveTextColor: AppColors.textSecondary,
+                fontSize: 12,
+                onChanged: (idx) => setState(() => _showRemaining = idx == 1),
               ),
             ),
           ),
@@ -287,8 +295,10 @@ class _CompactMacroColumn extends StatelessWidget {
         const SizedBox(height: 6),
         AnimatedMacroBar(
           value: ratio,
+          begin: 0.0,
           minHeight: 5,
-          duration: const Duration(milliseconds: 450),
+          duration: const Duration(milliseconds: 650),
+          curve: Curves.easeOutQuart,
           backgroundColor: AppColors.surfaceElevated,
           color: isOver ? AppColors.error : color,
         ),
@@ -297,7 +307,8 @@ class _CompactMacroColumn extends StatelessWidget {
           fit: BoxFit.scaleDown,
           child: AnimatedNumberText(
             value: numericTarget,
-            duration: const Duration(milliseconds: 400),
+            duration: const Duration(milliseconds: 460),
+            curve: Curves.easeOutQuart,
             formatter: (v) {
               final rounded = v.round();
               if (showRemaining) {
@@ -315,47 +326,6 @@ class _CompactMacroColumn extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _ModePill extends StatelessWidget {
-  const _ModePill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.textPrimary : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: selected ? AppColors.background : AppColors.textSecondary,
-          ),
-        ),
-      ),
     );
   }
 }

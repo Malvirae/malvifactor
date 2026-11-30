@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/barcode_input_field.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
@@ -418,8 +419,17 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
           ),
           Expanded(
             child: foodsAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.calories),
+              loading: () => ListView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                children: const [
+                  ShimmerBox(height: 76, borderRadius: 16),
+                  SizedBox(height: 10),
+                  ShimmerBox(height: 76, borderRadius: 16),
+                  SizedBox(height: 10),
+                  ShimmerBox(height: 76, borderRadius: 16),
+                  SizedBox(height: 10),
+                  ShimmerBox(height: 76, borderRadius: 16),
+                ],
               ),
               error: (e, _) => Center(child: Text('Erreur : $e')),
               data: (foods) {

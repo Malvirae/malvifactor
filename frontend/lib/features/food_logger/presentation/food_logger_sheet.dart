@@ -41,9 +41,9 @@ Future<void> openFoodLoggerSheet(
     useSafeArea: true,
     isDismissible: false,
     enableDrag: false,
-    backgroundColor: AppColors.surface,
+    backgroundColor: AppColors.background,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
     builder: (_) => FoodLoggerSheet(
       targetDate: targetDate,
@@ -718,7 +718,12 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
               20,
               14,
               20,
-              MediaQuery.of(ctx).viewInsets.bottom + 20,
+              computeEdgeToEdgeBottomPadding(
+                ctx,
+                closedExtra: 16,
+                minClosedPadding: 24,
+                keyboardExtra: 14,
+              ),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -933,376 +938,386 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
         bottom: false,
         child: SizedBox(
           height: MediaQuery.of(context).size.height * 0.94,
-          child: Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(context).viewInsets.bottom,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Top dynamic header pills
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-                  child: Row(
-                    children: [
-                      // Close X pill
-                      _HeaderPillButton(
-                        onTap: _handleClose,
-                        child: const Icon(
-                          LucideIcons.x,
-                          size: 18,
-                          color: AppColors.textPrimary,
-                        ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Top dynamic header pills
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                child: Row(
+                  children: [
+                    // Close X pill
+                    _HeaderPillButton(
+                      onTap: _handleClose,
+                      child: const Icon(
+                        LucideIcons.x,
+                        size: 18,
+                        color: AppColors.textPrimary,
                       ),
-                      const SizedBox(width: 8),
-                      // Hour selector pill
-                      _HeaderPillButton(
-                        onTap: () => _pickTargetHour(basket.targetHour),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              LucideIcons.clock,
-                              size: 14,
-                              color: AppColors.textSecondary,
+                    ),
+                    const SizedBox(width: 8),
+                    // Hour selector pill
+                    _HeaderPillButton(
+                      onTap: () => _pickTargetHour(basket.targetHour),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            LucideIcons.clock,
+                            size: 14,
+                            color: AppColors.textSecondary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${basket.targetHour.toString().padLeft(2, '0')}:00',
+                            style: AppTheme.numericStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
                             ),
-                            const SizedBox(width: 5),
-                            Text(
-                              '${basket.targetHour.toString().padLeft(2, '0')}:00',
-                              style: AppTheme.numericStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      // Live Calorie Gauge pill (isolated with .select)
-                      Expanded(
-                        child: Consumer(
-                          builder: (context, ref, _) {
-                            final basketKcal = ref.watch(
-                              foodBasketProvider.select((b) => b.totalKcal),
-                            );
-                            final basketCount = ref.watch(
-                              foodBasketProvider.select((b) => b.itemCount),
-                            );
-                            final projected = _alreadyLoggedKcal + basketKcal;
-                            final safeT = _dayCalorieTarget <= 0
-                                ? 2000.0
-                                : _dayCalorieTarget;
-                            final ratio = (projected / safeT).clamp(0.0, 1.0);
-                            return Container(
-                              height: 38,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.surfaceElevated,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: basketCount > 0
-                                      ? AppColors.calories
-                                          .withValues(alpha: 0.7)
-                                      : AppColors.border,
-                                ),
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      '${projected.round()} / ${safeT.round()} kcal',
-                                      style: AppTheme.numericStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                        color: AppColors.textPrimary,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  AnimatedMacroBar(
-                                    value: ratio,
-                                    color: AppColors.calories,
-                                    minHeight: 3.5,
-                                    backgroundColor: AppColors.border,
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      // Plate / Basket toggle pill (isolated with .select)
-                      Consumer(
+                    ),
+                    const SizedBox(width: 8),
+                    // Live Calorie Gauge pill (isolated with .select)
+                    Expanded(
+                      child: Consumer(
                         builder: (context, ref, _) {
-                          final itemCount = ref.watch(
+                          final basketKcal = ref.watch(
+                            foodBasketProvider.select((b) => b.totalKcal),
+                          );
+                          final basketCount = ref.watch(
                             foodBasketProvider.select((b) => b.itemCount),
                           );
-                          final disableAnim =
-                              MediaQuery.disableAnimationsOf(context);
-                          return _HeaderPillButton(
-                            highlighted: itemCount > 0 || _basketExpanded,
-                            onTap: () => setState(
-                              () => _basketExpanded = !_basketExpanded,
+                          final projected = _alreadyLoggedKcal + basketKcal;
+                          final safeT = _dayCalorieTarget <= 0
+                              ? 2000.0
+                              : _dayCalorieTarget;
+                          final ratio = (projected / safeT).clamp(0.0, 1.0);
+                          return Container(
+                            height: 38,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: basketCount > 0
+                                    ? AppColors.calories.withValues(alpha: 0.65)
+                                    : Colors.white.withValues(alpha: 0.08),
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(
-                                  LucideIcons.utensils,
-                                  size: 15,
-                                  color: itemCount > 0
-                                      ? AppColors.calories
-                                      : AppColors.textSecondary,
-                                ),
-                                if (itemCount > 0) ...[
-                                  const SizedBox(width: 5),
-                                  AnimatedSwitcher(
-                                    duration: disableAnim
-                                        ? Duration.zero
-                                        : const Duration(milliseconds: 200),
-                                    transitionBuilder: (child, anim) =>
-                                        ScaleTransition(
-                                      scale: CurvedAnimation(
-                                        parent: anim,
-                                        curve: Curves.easeOutBack,
-                                      ),
-                                      child: child,
-                                    ),
-                                    child: Container(
-                                      key: ValueKey<int>(itemCount),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 1.5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.calories,
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                      ),
-                                      child: Text(
-                                        '$itemCount',
-                                        style: AppTheme.numericStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
-                                          color: AppColors.background,
-                                        ),
-                                      ),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: AnimatedNumberText(
+                                    value: projected,
+                                    duration: const Duration(milliseconds: 350),
+                                    curve: Curves.easeOutCubic,
+                                    formatter: (v) =>
+                                        '${v.round()} / ${safeT.round()} kcal',
+                                    style: AppTheme.numericStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.textPrimary,
                                     ),
                                   ),
-                                ],
-                                const SizedBox(width: 3),
-                                Icon(
-                                  _basketExpanded
-                                      ? LucideIcons.chevronUp
-                                      : LucideIcons.chevronDown,
-                                  size: 14,
-                                  color: AppColors.textSecondary,
+                                ),
+                                const SizedBox(height: 3),
+                                AnimatedMacroBar(
+                                  value: ratio,
+                                  begin: null,
+                                  color: AppColors.calories,
+                                  minHeight: 3.5,
+                                  duration: const Duration(milliseconds: 350),
+                                  curve: Curves.easeOutCubic,
+                                  backgroundColor:
+                                      Colors.white.withValues(alpha: 0.08),
                                 ),
                               ],
                             ),
                           );
                         },
                       ),
-                    ],
-                  ),
-                ),
-
-                // Expandable Plate / Basket Drawer
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
-                  child: _basketExpanded
-                      ? _BasketDrawer(
-                          basket: basket,
-                          onEditItem: _editBasketItemQuantity,
-                          onRemoveItem: (id) => ref
-                              .read(foodBasketProvider.notifier)
-                              .removeItem(id),
-                          onClear: () => ref
-                              .read(foodBasketProvider.notifier)
-                              .clearBasket(),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-
-                // Mode Tabs (Recherche / Recettes / Ajout libre) + IA + + Perso
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SegmentedButton<int>(
-                          showSelectedIcon: false,
-                          style: const ButtonStyle(
-                            visualDensity: VisualDensity.compact,
-                            textStyle: WidgetStatePropertyAll(
-                              TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            padding: WidgetStatePropertyAll(
-                              EdgeInsets.symmetric(horizontal: 4),
-                            ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Plate / Basket toggle pill (isolated with .select)
+                    Consumer(
+                      builder: (context, ref, _) {
+                        final itemCount = ref.watch(
+                          foodBasketProvider.select((b) => b.itemCount),
+                        );
+                        final disableAnim =
+                            MediaQuery.disableAnimationsOf(context);
+                        return _HeaderPillButton(
+                          highlighted: itemCount > 0 || _basketExpanded,
+                          onTap: () => setState(
+                            () => _basketExpanded = !_basketExpanded,
                           ),
-                          segments: const [
-                            ButtonSegment(
-                              value: 0,
-                              label: Text(
-                                'Recherche',
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.ellipsis,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.utensils,
+                                size: 15,
+                                color: itemCount > 0
+                                    ? AppColors.calories
+                                    : AppColors.textSecondary,
                               ),
-                            ),
-                            ButtonSegment(
-                              value: 1,
-                              label: Text(
-                                'Recettes',
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            ButtonSegment(
-                              value: 2,
-                              label: Text(
-                                'Ajout libre',
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                          selected: {_tabIndex},
-                          onSelectionChanged: (sel) => setState(() {
-                            _suppressInitialAutoFocus = true;
-                            _tabIndex = sel.first;
-                          }),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      _AiEstimateActionButton(
-                        onTap: _openMealAiEstimate,
-                      ),
-                      const SizedBox(width: 6),
-                      IconButton(
-                        tooltip: 'Créer un aliment perso',
-                        onPressed: _openCreateCustomFoodDialog,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 38,
-                          height: 38,
-                        ),
-                        padding: EdgeInsets.zero,
-                        style: IconButton.styleFrom(
-                          backgroundColor: AppColors.surfaceElevated,
-                          side: const BorderSide(color: AppColors.border),
-                        ),
-                        icon: const Icon(LucideIcons.plus, size: 17),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Main Scrollable Body (edge-to-edge hairline rows for Recherche & Recettes)
-                Expanded(
-                  child: switch (_tabIndex) {
-                    0 => _buildSearchOrSuggestionsTab(
-                        suggestionsAsync: suggestionsAsync,
-                        basket: basket,
-                      ),
-                    1 => _buildRecipesTab(recipesAsync, basket),
-                    _ => Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: _buildQuickAddTab(),
-                      ),
-                  },
-                ),
-
-                // Fixed Bottom Action Bar: Search Input + White Logger (X) pill
-                Container(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                  decoration: const BoxDecoration(
-                    color: AppColors.surface,
-                    border: Border(top: BorderSide(color: AppColors.border)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _searchController,
-                          focusNode: _searchFocusNode,
-                          autofocus: widget.autoFocusSearch &&
-                              !widget.openScannerDirectly &&
-                              _tabIndex == 0,
-                          textInputAction: TextInputAction.search,
-                          decoration: InputDecoration(
-                            hintText: 'Rechercher un aliment...',
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 11,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(999),
-                              borderSide:
-                                  const BorderSide(color: AppColors.border),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(999),
-                              borderSide:
-                                  const BorderSide(color: AppColors.border),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(999),
-                              borderSide: const BorderSide(
-                                color: AppColors.calories,
-                                width: 1.5,
-                              ),
-                            ),
-                            prefixIcon: const Icon(LucideIcons.search, size: 17),
-                            suffixIcon: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_searchController.text.isNotEmpty)
-                                  IconButton(
-                                    tooltip: 'Effacer',
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: () {
-                                      _searchController.clear();
-                                      _onSearchQueryChanged('');
-                                    },
-                                    icon: const Icon(LucideIcons.x, size: 16),
+                              if (itemCount > 0) ...[
+                                const SizedBox(width: 5),
+                                AnimatedSwitcher(
+                                  duration: disableAnim
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 200),
+                                  transitionBuilder: (child, anim) =>
+                                      ScaleTransition(
+                                    scale: CurvedAnimation(
+                                      parent: anim,
+                                      curve: Curves.easeOutBack,
+                                    ),
+                                    child: child,
                                   ),
-                                IconButton(
-                                  tooltip: 'Scanner un code-barres',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: _openBarcodeScanner,
-                                  icon: const Icon(
-                                    Icons.qr_code_scanner_rounded,
-                                    size: 19,
-                                    color: AppColors.calories,
+                                  child: Container(
+                                    key: ValueKey<int>(itemCount),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.calories,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      '$itemCount',
+                                      style: AppTheme.numericStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.background,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ],
+                              const SizedBox(width: 3),
+                              Icon(
+                                _basketExpanded
+                                    ? LucideIcons.chevronUp
+                                    : LucideIcons.chevronDown,
+                                size: 14,
+                                color: AppColors.textSecondary,
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+
+              // Expandable Plate / Basket Drawer
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: _basketExpanded
+                    ? _BasketDrawer(
+                        basket: basket,
+                        onEditItem: _editBasketItemQuantity,
+                        onRemoveItem: (id) => ref
+                            .read(foodBasketProvider.notifier)
+                            .removeItem(id),
+                        onClear: () => ref
+                            .read(foodBasketProvider.notifier)
+                            .clearBasket(),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+
+              // Unified 44 px Mode Tabs (SlidingSegmentedControl) + IA + + Perso
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: SlidingSegmentedControl(
+                        labels: const ['Recherche', 'Recettes', 'Ajout libre'],
+                        selectedIndex: _tabIndex,
+                        height: 44,
+                        borderRadius: 22,
+                        fontSize: 12,
+                        onChanged: (idx) => setState(() {
+                          _suppressInitialAutoFocus = true;
+                          _tabIndex = idx;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _AiEstimateActionButton(
+                      onTap: _openMealAiEstimate,
+                    ),
+                    const SizedBox(width: 8),
+                    Tooltip(
+                      message: 'Créer un aliment perso',
+                      child: PressableScale(
+                        onTap: _openCreateCustomFoodDialog,
+                        scale: 0.94,
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.08),
+                              width: 1,
                             ),
                           ),
-                          onChanged: _onSearchQueryChanged,
+                          child: const Icon(
+                            LucideIcons.plus,
+                            size: 19,
+                            color: AppColors.textPrimary,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      _BasketSubmitButton(onSubmit: _submitBasket),
-                    ],
+                    ),
+                  ],
+                ),
+              ),
+
+              // Main Scrollable Body (OLED Dashboard-matched section cards)
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 200),
+                  switchInCurve: Curves.easeOutCubic,
+                  child: switch (_tabIndex) {
+                    0 => KeyedSubtree(
+                        key: const ValueKey<int>(0),
+                        child: _buildSearchOrSuggestionsTab(
+                          suggestionsAsync: suggestionsAsync,
+                          basket: basket,
+                        ),
+                      ),
+                    1 => KeyedSubtree(
+                        key: const ValueKey<int>(1),
+                        child: _buildRecipesTab(recipesAsync, basket),
+                      ),
+                    _ => KeyedSubtree(
+                        key: const ValueKey<int>(2),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          child: _buildQuickAddTab(),
+                        ),
+                      ),
+                  },
+                ),
+              ),
+
+              // Fixed Bottom Action Bar (Edge-to-Edge Gesture Safe + OLED Black)
+              Container(
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  10,
+                  14,
+                  computeEdgeToEdgeBottomPadding(
+                    context,
+                    closedExtra: 14,
+                    minClosedPadding: 24,
+                    keyboardExtra: 10,
                   ),
                 ),
-              ],
-            ),
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  border: Border(
+                    top: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.07),
+                      width: 1,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _searchController,
+                        focusNode: _searchFocusNode,
+                        autofocus: widget.autoFocusSearch &&
+                            !widget.openScannerDirectly &&
+                            _tabIndex == 0,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Rechercher un aliment...',
+                          filled: true,
+                          fillColor: AppColors.surface,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 11,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(999),
+                            borderSide: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.08),
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(999),
+                            borderSide: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.08),
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(999),
+                            borderSide: const BorderSide(
+                              color: AppColors.calories,
+                              width: 1.5,
+                            ),
+                          ),
+                          prefixIcon: const Icon(LucideIcons.search, size: 17),
+                          suffixIcon: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_searchController.text.isNotEmpty)
+                                IconButton(
+                                  tooltip: 'Effacer',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    _onSearchQueryChanged('');
+                                  },
+                                  icon: const Icon(LucideIcons.x, size: 16),
+                                ),
+                              IconButton(
+                                tooltip: 'Scanner un code-barres',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _openBarcodeScanner,
+                                icon: const Icon(
+                                  Icons.qr_code_scanner_rounded,
+                                  size: 19,
+                                  color: AppColors.calories,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        onChanged: _onSearchQueryChanged,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    _BasketSubmitButton(onSubmit: _submitBasket),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1342,7 +1357,6 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       carbsG: item.previewCarbsG,
       basketCount: count,
       onQuickAdd: () {
-        HapticFeedback.lightImpact();
         if (item.isQuickAdd) {
           ref.read(foodBasketProvider.notifier).addQuickAdd(
                 name: item.name,
@@ -1444,7 +1458,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
 
       return ListView(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.only(bottom: 24),
         children: [
           GroupedSearchSectionWidget<GroupedFoodItemModel>(
             title: 'Historique',
@@ -1552,19 +1566,38 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
             '${basket.targetHour.toString().padLeft(2, '0')}:00';
         return ListView(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
             if (suggestions.timePicks.isNotEmpty) ...[
               _SectionTitle('Habituels • $hourLabel'),
-              ..._buildSuggestionRows(
-                suggestions.timePicks.take(5).toList(),
-                basket,
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 14),
+                clipBehavior: Clip.antiAlias,
+                decoration: AppTheme.matteCardDecoration(borderRadius: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: _buildSuggestionRows(
+                    suggestions.timePicks.take(5).toList(),
+                    basket,
+                  ),
+                ),
               ),
               const SizedBox(height: 14),
             ],
             if (suggestions.recentFoods.isNotEmpty) ...[
               const _SectionTitle('Récents'),
-              ..._buildSuggestionRows(suggestions.recentFoods, basket),
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 14),
+                clipBehavior: Clip.antiAlias,
+                decoration: AppTheme.matteCardDecoration(borderRadius: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: _buildSuggestionRows(
+                    suggestions.recentFoods,
+                    basket,
+                  ),
+                ),
+              ),
             ],
           ],
         );
@@ -1612,7 +1645,6 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
           carbsG: item.previewCarbsG,
           basketCount: count,
           onQuickAdd: () {
-            HapticFeedback.lightImpact();
             ref.read(foodBasketProvider.notifier).addSuggestion(item);
           },
           onTapRow: () async {
@@ -1682,8 +1714,17 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
         ),
         Expanded(
           child: recipesAsync.when(
-            loading: () => const Center(
-              child: CircularProgressIndicator(color: AppColors.calories),
+            loading: () => ListView(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+              children: const [
+                ShimmerBox(height: 58, borderRadius: 14),
+                SizedBox(height: 8),
+                ShimmerBox(height: 58, borderRadius: 14),
+                SizedBox(height: 8),
+                ShimmerBox(height: 58, borderRadius: 14),
+                SizedBox(height: 8),
+                ShimmerBox(height: 58, borderRadius: 14),
+              ],
             ),
             error: (e, _) => Center(child: Text('Erreur : $e')),
             data: (recipes) {
@@ -1695,55 +1736,76 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                   ),
                 );
               }
-              return ListView.separated(
-                itemCount: recipes.length,
-                separatorBuilder: (_, __) => kCompactFoodDivider,
-                itemBuilder: (context, index) {
-                  final recipe = recipes[index];
-                  final defaultQty = recipe.resolvedServingWeightG ?? 100.0;
-                  final factor = defaultQty / 100.0;
-                  final count = basket.countFor(recipeId: recipe.id);
-                  return FoodSearchResultRow(
-                    name: recipe.name,
-                    brand: null,
-                    stores: null,
-                    source: 'recipe',
-                    quantityG: defaultQty,
-                    customQuantityText: recipe.hasServings
-                        ? formatRecipeUnitSubtitle(
-                            defaultQty, recipe.resolvedServingWeightG)
-                        : null,
-                    kcal: recipe.kcalPer100g * factor,
-                    proteinG: recipe.proteinPer100g * factor,
-                    fatG: recipe.fatPer100g * factor,
-                    carbsG: recipe.carbsPer100g * factor,
-                    basketCount: count,
-                    trailingExtra: IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(LucideIcons.pencil, size: 15),
-                      onPressed: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                RecipeEditorScreen(existingRecipeId: recipe.id),
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
+                children: [
+                  Container(
+                    clipBehavior: Clip.antiAlias,
+                    decoration: AppTheme.matteCardDecoration(borderRadius: 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var index = 0; index < recipes.length; index++) ...[
+                          if (index > 0) kCompactFoodDivider,
+                          Builder(
+                            builder: (context) {
+                              final recipe = recipes[index];
+                              final defaultQty =
+                                  recipe.resolvedServingWeightG ?? 100.0;
+                              final factor = defaultQty / 100.0;
+                              final count =
+                                  basket.countFor(recipeId: recipe.id);
+                              return FoodSearchResultRow(
+                                name: recipe.name,
+                                brand: null,
+                                stores: null,
+                                source: 'recipe',
+                                quantityG: defaultQty,
+                                customQuantityText: recipe.hasServings
+                                    ? formatRecipeUnitSubtitle(
+                                        defaultQty,
+                                        recipe.resolvedServingWeightG,
+                                      )
+                                    : null,
+                                kcal: recipe.kcalPer100g * factor,
+                                proteinG: recipe.proteinPer100g * factor,
+                                fatG: recipe.fatPer100g * factor,
+                                carbsG: recipe.carbsPer100g * factor,
+                                basketCount: count,
+                                trailingExtra: IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(LucideIcons.pencil, size: 15),
+                                  onPressed: () async {
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => RecipeEditorScreen(
+                                          existingRecipeId: recipe.id,
+                                        ),
+                                      ),
+                                    );
+                                    ref.invalidate(recipesListProvider);
+                                  },
+                                ),
+                                onQuickAdd: () {
+                                  ref
+                                      .read(foodBasketProvider.notifier)
+                                      .addRecipe(
+                                        recipe,
+                                        quantityG: defaultQty,
+                                      );
+                                },
+                                onTapRow: () => _openQuantitySheet(
+                                  recipe: recipe,
+                                  initialQuantityG: defaultQty,
+                                ),
+                              );
+                            },
                           ),
-                        );
-                        ref.invalidate(recipesListProvider);
-                      },
+                        ],
+                      ],
                     ),
-                    onQuickAdd: () {
-                      HapticFeedback.lightImpact();
-                      ref.read(foodBasketProvider.notifier).addRecipe(
-                            recipe,
-                            quantityG: defaultQty,
-                          );
-                    },
-                    onTapRow: () => _openQuantitySheet(
-                      recipe: recipe,
-                      initialQuantityG: defaultQty,
-                    ),
-                  );
-                },
+                  ),
+                ],
               );
             },
           ),
@@ -1881,49 +1943,50 @@ class _AiEstimateActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: 'Estimation IA (texte ou photo)',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(999),
-          child: Ink(
-            height: 38,
-            padding: const EdgeInsets.symmetric(horizontal: 11),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  kAiAccentIndigo.withValues(alpha: 0.20),
-                  kAiAccentCyan.withValues(alpha: 0.16),
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: kAiAccentIndigo.withValues(alpha: 0.58),
-                width: 1.1,
-              ),
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.auto_awesome,
-                  size: 14.5,
-                  color: Color(0xFFA5B4FC),
-                ),
-                SizedBox(width: 4.5),
-                Text(
-                  'IA',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.3,
-                    color: Color(0xFFE0E7FF),
-                  ),
-                ),
+      child: PressableScale(
+        onTap: onTap,
+        scale: 0.94,
+        haptic: true,
+        borderRadius: BorderRadius.circular(22),
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 13),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            gradient: LinearGradient(
+              colors: [
+                kAiAccentIndigo.withValues(alpha: 0.22),
+                kAiAccentCyan.withValues(alpha: 0.16),
               ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: kAiAccentIndigo.withValues(alpha: 0.55),
+              width: 1,
+            ),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.auto_awesome,
+                size: 15,
+                color: Color(0xFFA5B4FC),
+              ),
+              SizedBox(width: 5),
+              Text(
+                'IA',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.3,
+                  color: Color(0xFFE0E7FF),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1944,18 +2007,21 @@ class _HeaderPillButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return PressableScale(
       onTap: onTap,
+      scale: 0.95,
       borderRadius: BorderRadius.circular(999),
       child: Container(
         height: 38,
         padding: const EdgeInsets.symmetric(horizontal: 11),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: AppColors.surfaceElevated,
+          color: AppColors.surface,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: highlighted ? AppColors.calories : AppColors.border,
+            color: highlighted
+                ? AppColors.calories
+                : Colors.white.withValues(alpha: 0.08),
           ),
         ),
         child: child,
@@ -1972,12 +2038,13 @@ class _SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
       child: Text(
         text,
         style: const TextStyle(
-          fontSize: 14.5,
+          fontSize: 14,
           fontWeight: FontWeight.w800,
+          letterSpacing: -0.1,
           color: AppColors.textPrimary,
         ),
       ),
@@ -2004,11 +2071,7 @@ class _BasketDrawer extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
       padding: const EdgeInsets.all(12),
       constraints: const BoxConstraints(maxHeight: 250),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceElevated,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.border),
-      ),
+      decoration: AppTheme.matteCardDecoration(borderRadius: 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -2195,12 +2258,12 @@ class _BasketSubmitButtonState extends ConsumerState<_BasketSubmitButton>
     );
     _bounceScale = TweenSequence<double>([
       TweenSequenceItem(
-        tween: Tween<double>(begin: 1.0, end: 1.09)
+        tween: Tween<double>(begin: 1.0, end: 1.07)
             .chain(CurveTween(curve: Curves.easeOutCubic)),
         weight: 42,
       ),
       TweenSequenceItem(
-        tween: Tween<double>(begin: 1.09, end: 1.0)
+        tween: Tween<double>(begin: 1.07, end: 1.0)
             .chain(CurveTween(curve: Curves.easeOutBack)),
         weight: 58,
       ),
@@ -2227,7 +2290,6 @@ class _BasketSubmitButtonState extends ConsumerState<_BasketSubmitButton>
       foodBasketProvider.select((b) => b.itemCount),
       (previous, next) {
         if (previous != null && next > previous) {
-          HapticFeedback.lightImpact();
           if (!disableAnim) {
             _bounceController.forward(from: 0.0);
           }
@@ -2235,58 +2297,87 @@ class _BasketSubmitButtonState extends ConsumerState<_BasketSubmitButton>
       },
     );
 
+    final isActive = itemCount > 0 && !isSubmitting;
+
     return ScaleTransition(
       scale: disableAnim ? const AlwaysStoppedAnimation(1.0) : _bounceScale,
-      child: ElevatedButton(
-        onPressed: itemCount == 0 || isSubmitting ? null : widget.onSubmit,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFFF8FAFC),
-          foregroundColor: AppColors.background,
-          disabledBackgroundColor: AppColors.surfaceElevated,
-          disabledForegroundColor: AppColors.textMuted,
-          minimumSize: const Size(106, 44),
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 11,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(999),
-          ),
+      child: AnimatedContainer(
+        duration: disableAnim
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: isActive
+              ? [
+                  BoxShadow(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    blurRadius: 12,
+                    spreadRadius: 0,
+                  ),
+                ]
+              : const [],
         ),
-        child: isSubmitting
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: AppColors.background,
-                ),
-              )
-            : AnimatedSwitcher(
-                duration: disableAnim
-                    ? Duration.zero
-                    : const Duration(milliseconds: 180),
-                transitionBuilder: (child, anim) => ScaleTransition(
-                  scale: Tween<double>(begin: 0.86, end: 1.0).animate(
-                    CurvedAnimation(
-                      parent: anim,
-                      curve: Curves.easeOutBack,
+        child: ElevatedButton(
+          onPressed: itemCount == 0 || isSubmitting ? null : widget.onSubmit,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFFF8FAFC),
+            foregroundColor: AppColors.background,
+            disabledBackgroundColor: AppColors.surface,
+            disabledForegroundColor: AppColors.textMuted,
+            minimumSize: const Size(106, 44),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 11,
+            ),
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(999),
+              side: isActive
+                  ? BorderSide.none
+                  : BorderSide(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      width: 1,
+                    ),
+            ),
+          ),
+          child: isSubmitting
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.background,
+                  ),
+                )
+              : ClipRect(
+                  child: AnimatedSwitcher(
+                    duration: disableAnim
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, anim) => SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.45),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: FadeTransition(
+                        opacity: anim,
+                        child: child,
+                      ),
+                    ),
+                    child: Text(
+                      itemCount > 0 ? 'Logger ($itemCount)' : 'Logger',
+                      key: ValueKey<int>(itemCount),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                      ),
                     ),
                   ),
-                  child: FadeTransition(
-                    opacity: anim,
-                    child: child,
-                  ),
                 ),
-                child: Text(
-                  itemCount > 0 ? 'Logger ($itemCount)' : 'Logger',
-                  key: ValueKey<int>(itemCount),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 14,
-                  ),
-                ),
-              ),
+        ),
       ),
     );
   }

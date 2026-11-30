@@ -252,10 +252,8 @@ class _MetricDetailScreenState extends ConsumerState<MetricDetailScreen> {
                   const SizedBox(height: 8),
                   if (snapshot.connectionState == ConnectionState.waiting)
                     const Padding(
-                      padding: EdgeInsets.all(32),
-                      child: CircularProgressIndicator(
-                        color: AppColors.calories,
-                      ),
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: ShimmerBox(height: 220, borderRadius: 14),
                     )
                   else
                     GridView.builder(
