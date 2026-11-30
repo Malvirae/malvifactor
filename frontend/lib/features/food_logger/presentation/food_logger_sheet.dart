@@ -14,6 +14,7 @@ import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/barcode_review_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/barcode_scanner_screen.dart';
+import 'package:malvifactor/features/food_logger/presentation/meal_ai_estimate_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/quantity_bottom_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
@@ -95,6 +96,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   bool _loadingOff = false;
   bool _submittingQuick = false;
   bool _basketExpanded = false;
+  bool _suppressInitialAutoFocus = false;
 
   double _alreadyLoggedKcal = 0.0;
   double _dayCalorieTarget = 2000.0;
@@ -135,8 +137,8 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       if (widget.openScannerDirectly) {
         _openBarcodeScanner();
       } else if (widget.autoFocusSearch) {
-        Future<void>.delayed(const Duration(milliseconds: 180), () {
-          if (!mounted || _tabIndex != 0) return;
+        Future<void>.delayed(const Duration(milliseconds: 220), () {
+          if (!mounted || _tabIndex != 0 || _suppressInitialAutoFocus) return;
           _searchFocusNode.requestFocus();
           SystemChannels.textInput.invokeMethod<void>('TextInput.show');
         });
@@ -348,6 +350,8 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   }
 
   Future<void> _openBarcodeScanner() async {
+    _suppressInitialAutoFocus = true;
+    _searchFocusNode.unfocus();
     final scanResult = await Navigator.of(context).push<BarcodeScanResult>(
       MaterialPageRoute(builder: (_) => const BarcodeScannerScreen()),
     );
@@ -563,6 +567,28 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
         defaultToPortions: created.hasServing,
       );
     }
+  }
+
+  Future<void> _openMealAiEstimate() async {
+    _suppressInitialAutoFocus = true;
+    _searchFocusNode.unfocus();
+    final confirmed = await openMealAiEstimateSheet(context);
+    if (confirmed == null || !mounted) return;
+    ref.read(foodBasketProvider.notifier).addQuickAdd(
+          name: confirmed.name,
+          quantityG: confirmed.quantityG,
+          kcal: confirmed.kcal,
+          proteinG: confirmed.proteinG,
+          fatG: confirmed.fatG,
+          carbsG: confirmed.carbsG,
+        );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('« ${confirmed.name} » ajouté au panier.'),
+        duration: const Duration(milliseconds: 1600),
+        backgroundColor: AppColors.surfaceElevated,
+      ),
+    );
   }
 
   Future<void> _editBasketItemQuantity(BasketItem item) async {
@@ -999,7 +1025,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                       : const SizedBox.shrink(),
                 ),
 
-                // Mode Tabs (Recherche / Recettes / Ajout libre) + + Perso
+                // Mode Tabs (Recherche / Recettes / Ajout libre) + IA + + Perso
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
                   child: Row(
@@ -1009,8 +1035,14 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                           showSelectedIcon: false,
                           style: const ButtonStyle(
                             visualDensity: VisualDensity.compact,
+                            textStyle: WidgetStatePropertyAll(
+                              TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                             padding: WidgetStatePropertyAll(
-                              EdgeInsets.symmetric(horizontal: 6),
+                              EdgeInsets.symmetric(horizontal: 4),
                             ),
                           ),
                           segments: const [
@@ -1043,14 +1075,25 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                             ),
                           ],
                           selected: {_tabIndex},
-                          onSelectionChanged: (sel) =>
-                              setState(() => _tabIndex = sel.first),
+                          onSelectionChanged: (sel) => setState(() {
+                            _suppressInitialAutoFocus = true;
+                            _tabIndex = sel.first;
+                          }),
                         ),
+                      ),
+                      const SizedBox(width: 6),
+                      _AiEstimateActionButton(
+                        onTap: _openMealAiEstimate,
                       ),
                       const SizedBox(width: 6),
                       IconButton(
                         tooltip: 'Créer un aliment perso',
                         onPressed: _openCreateCustomFoodDialog,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 38,
+                          height: 38,
+                        ),
+                        padding: EdgeInsets.zero,
                         style: IconButton.styleFrom(
                           backgroundColor: AppColors.surfaceElevated,
                           side: const BorderSide(color: AppColors.border),
@@ -1089,7 +1132,9 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                         child: TextField(
                           controller: _searchController,
                           focusNode: _searchFocusNode,
-                          autofocus: widget.autoFocusSearch && _tabIndex == 0,
+                          autofocus: widget.autoFocusSearch &&
+                              !widget.openScannerDirectly &&
+                              _tabIndex == 0,
                           textInputAction: TextInputAction.search,
                           decoration: InputDecoration(
                             hintText: 'Rechercher un aliment...',
@@ -1361,6 +1406,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       }
 
       return ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.only(bottom: 14),
         children: [
           GroupedSearchSectionWidget<GroupedFoodItemModel>(
@@ -1468,6 +1514,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
         final hourLabel =
             '${basket.targetHour.toString().padLeft(2, '0')}:00';
         return ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.only(bottom: 12),
           children: [
             if (suggestions.timePicks.isNotEmpty) ...[
@@ -1788,6 +1835,65 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   }
 }
 
+class _AiEstimateActionButton extends StatelessWidget {
+  const _AiEstimateActionButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Estimation IA (texte ou photo)',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: Ink(
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  kAiAccentIndigo.withValues(alpha: 0.20),
+                  kAiAccentCyan.withValues(alpha: 0.16),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: kAiAccentIndigo.withValues(alpha: 0.58),
+                width: 1.1,
+              ),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.auto_awesome,
+                  size: 14.5,
+                  color: Color(0xFFA5B4FC),
+                ),
+                SizedBox(width: 4.5),
+                Text(
+                  'IA',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.3,
+                    color: Color(0xFFE0E7FF),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _HeaderPillButton extends StatelessWidget {
   const _HeaderPillButton({
     required this.child,
@@ -1941,7 +2047,9 @@ class _BasketDrawer extends StatelessWidget {
                 itemBuilder: (_, idx) {
                   final item = basket.items[idx];
                   final qtyStr = item.isQuickAdd
-                      ? 'Ajout libre'
+                      ? (item.quantityG > 1.0
+                          ? '${formatFrNumber(item.quantityG, decimals: 1)} g · Ajout libre'
+                          : 'Ajout libre')
                       : (item.isRecipe && item.recipeServingWeightG != null
                           ? formatRecipeUnitSubtitle(
                               item.quantityG, item.recipeServingWeightG)

@@ -1145,6 +1145,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                                   context,
                                   targetDate: pageDate,
                                   initialTime: TimeOfDay(hour: hour, minute: 0),
+                                  autoFocusSearch: true,
                                 );
                               }
                             },

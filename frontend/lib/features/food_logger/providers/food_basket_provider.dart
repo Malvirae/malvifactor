@@ -335,6 +335,7 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
         proteinG: suggestion.previewProteinG,
         fatG: suggestion.previewFatG,
         carbsG: suggestion.previewCarbsG,
+        quantityG: suggestion.lastQuantityG,
       );
       return;
     }
@@ -377,7 +378,9 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
     required double proteinG,
     required double fatG,
     required double carbsG,
+    double quantityG = 1.0,
   }) {
+    final safeQty = quantityG > 0 ? quantityG : 1.0;
     addItem(
       BasketItem(
         localId: _nextId(),
@@ -385,7 +388,7 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
         source: 'quick_add',
         customName: name.trim(),
         name: name.trim(),
-        quantityG: 1.0,
+        quantityG: safeQty,
         kcalPer100g: kcal,
         proteinPer100g: proteinG,
         fatPer100g: fatG,

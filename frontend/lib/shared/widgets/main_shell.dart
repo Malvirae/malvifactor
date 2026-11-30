@@ -158,6 +158,7 @@ class _MainShellState extends ConsumerState<MainShell> {
                       onTap: () => openFoodLoggerSheet(
                         context,
                         targetDate: activeJournalDate,
+                        autoFocusSearch: true,
                       ),
                       child: Container(
                         width: 44,

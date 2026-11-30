@@ -470,6 +470,78 @@ class GroupedFoodSearchResponseModel {
   }
 }
 
+class MealAiBreakdownItemModel {
+  const MealAiBreakdownItemModel({
+    required this.item,
+    required this.weightG,
+    required this.kcal,
+  });
+
+  final String item;
+  final double weightG;
+  final double kcal;
+
+  factory MealAiBreakdownItemModel.fromJson(Map<String, dynamic> json) {
+    return MealAiBreakdownItemModel(
+      item: (json['item'] as String? ?? '').trim(),
+      weightG: (json['weight_g'] as num?)?.toDouble() ?? 0.0,
+      kcal: (json['kcal'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class MealAiEstimateModel {
+  const MealAiEstimateModel({
+    required this.name,
+    required this.estimatedWeightG,
+    required this.kcal,
+    required this.proteinG,
+    required this.fatG,
+    required this.carbsG,
+    this.fiberG = 0.0,
+    this.confidence = 'medium',
+    this.notes = '',
+    this.breakdown = const [],
+    this.warnings = const [],
+  });
+
+  final String name;
+  final double estimatedWeightG;
+  final double kcal;
+  final double proteinG;
+  final double fatG;
+  final double carbsG;
+  final double fiberG;
+  final String confidence; // 'high' | 'medium' | 'low'
+  final String notes;
+  final List<MealAiBreakdownItemModel> breakdown;
+  final List<String> warnings;
+
+  factory MealAiEstimateModel.fromJson(Map<String, dynamic> json) {
+    return MealAiEstimateModel(
+      name: (json['name'] as String? ?? 'Repas estimé (IA)').trim(),
+      estimatedWeightG:
+          (json['estimated_weight_g'] as num?)?.toDouble() ?? 100.0,
+      kcal: (json['kcal'] as num?)?.toDouble() ?? 0.0,
+      proteinG: (json['protein_g'] as num?)?.toDouble() ?? 0.0,
+      fatG: (json['fat_g'] as num?)?.toDouble() ?? 0.0,
+      carbsG: (json['carbs_g'] as num?)?.toDouble() ?? 0.0,
+      fiberG: (json['fiber_g'] as num?)?.toDouble() ?? 0.0,
+      confidence: (json['confidence'] as String? ?? 'medium').toLowerCase(),
+      notes: (json['notes'] as String? ?? '').trim(),
+      breakdown: (json['breakdown'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(MealAiBreakdownItemModel.fromJson)
+          .where((b) => b.item.isNotEmpty)
+          .toList(),
+      warnings: (json['warnings'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .where((e) => e.trim().isNotEmpty)
+          .toList(),
+    );
+  }
+}
+
 class FoodRepository {
   FoodRepository(this._dio);
 
@@ -552,6 +624,36 @@ class FoodRepository {
       ),
     );
     return ParsedNutritionLabel.fromJson(res.data!);
+  }
+
+  Future<MealAiEstimateModel> estimateMealWithAi({
+    String? description,
+    Uint8List? imageBytes,
+    String filename = 'meal.jpg',
+    CancelToken? cancelToken,
+  }) async {
+    final cleanDesc = description?.trim();
+    final fields = <String, dynamic>{};
+    if (cleanDesc != null && cleanDesc.isNotEmpty) {
+      fields['description'] = cleanDesc;
+    }
+    if (imageBytes != null && imageBytes.isNotEmpty) {
+      fields['image'] = MultipartFile.fromBytes(
+        imageBytes,
+        filename: filename,
+      );
+    }
+    final formData = FormData.fromMap(fields);
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/foods/estimate-ai',
+      data: formData,
+      cancelToken: cancelToken,
+      options: Options(
+        sendTimeout: const Duration(seconds: 25),
+        receiveTimeout: const Duration(seconds: 35),
+      ),
+    );
+    return MealAiEstimateModel.fromJson(res.data!);
   }
 
   Future<FoodModel> updateFoodServing({
@@ -725,6 +827,7 @@ class FoodRepository {
     required DateTime loggedDate,
     required TimeOfDay loggedTime,
     required String customName,
+    double? quantityG,
     required double kcal,
     required double proteinG,
     required double fatG,
@@ -736,6 +839,7 @@ class FoodRepository {
         'logged_date': DateFormat('yyyy-MM-dd').format(loggedDate),
         'logged_time': _formatTime(loggedTime),
         'custom_name': customName,
+        if (quantityG != null && quantityG > 0) 'quantity_g': quantityG,
         'kcal': kcal,
         'protein_g': proteinG,
         'fat_g': fatG,

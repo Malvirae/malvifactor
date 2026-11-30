@@ -82,6 +82,30 @@ class NutritionLabelParseResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class MealAiBreakdownItem(BaseModel):
+    """Single detected component inside an AI meal nutrition estimate."""
+
+    item: str
+    weight_g: float = Field(ge=0.0)
+    kcal: float = Field(ge=0.0)
+
+
+class MealAiEstimateResponse(BaseModel):
+    """Structured total meal nutrition estimate returned by Gemini AI."""
+
+    name: str
+    estimated_weight_g: float = Field(gt=0.0)
+    kcal: float = Field(ge=0.0)
+    protein_g: float = Field(ge=0.0)
+    fat_g: float = Field(ge=0.0)
+    carbs_g: float = Field(ge=0.0)
+    fiber_g: float = Field(default=0.0, ge=0.0)
+    confidence: Literal["high", "medium", "low"] = "medium"
+    notes: str = ""
+    breakdown: list[MealAiBreakdownItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
 class FoodResponse(FoodBase):
     """Serialized food representation."""
 

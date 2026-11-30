@@ -2,7 +2,18 @@ from datetime import date, datetime, time, timedelta
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -25,6 +36,7 @@ from app.schemas.food import (
     GroupedFoodItem,
     GroupedFoodSearchResponse,
     GroupedFoodSection,
+    MealAiEstimateResponse,
     NutritionLabelParseResponse,
 )
 from app.services.label_vision_service import (
@@ -34,6 +46,11 @@ from app.services.label_vision_service import (
     decode_base64_image,
     detect_image_mime_type,
     parse_nutrition_label_with_gemini,
+)
+from app.services.meal_ai_service import (
+    MealAiNotConfiguredError,
+    MealAiUpstreamError,
+    estimate_meal_with_gemini,
 )
 from app.services.openfoodfacts import (
     get_or_fetch_food_by_barcode,
@@ -1252,6 +1269,80 @@ async def parse_nutrition_label(
         ) from exc
 
     return NutritionLabelParseResponse(**parsed)
+
+
+@router.post("/estimate-ai", response_model=MealAiEstimateResponse)
+async def estimate_meal_ai(
+    description: str | None = Form(default=None),
+    image: UploadFile | None = File(default=None),
+    current_user: User = Depends(get_current_user),
+) -> MealAiEstimateResponse:
+    """Estimate total meal nutrition from text description, photo, or both via Gemini AI."""
+    _ = current_user
+    clean_description = (description or "").strip() or None
+    image_bytes: bytes | None = None
+    resolved_mime: str | None = None
+
+    if image is not None:
+        raw_bytes = await image.read()
+        if raw_bytes:
+            if len(raw_bytes) > MAX_LABEL_IMAGE_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Image trop volumineuse (maximum 8 Mo).",
+                )
+            try:
+                resolved_mime = detect_image_mime_type(raw_bytes, image.content_type)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                ) from exc
+            image_bytes = raw_bytes
+
+    if clean_description is None and image_bytes is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Fournissez une description textuelle, une photo, ou les deux.",
+        )
+
+    if not settings.GEMINI_API_KEY or not settings.GEMINI_API_KEY.strip():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "ai_not_configured",
+                "message": "Service d'estimation IA non configuré (GEMINI_API_KEY absente).",
+            },
+        )
+
+    try:
+        estimated = await estimate_meal_with_gemini(
+            description=clean_description,
+            image_bytes=image_bytes,
+            mime_type=resolved_mime,
+            api_key=settings.GEMINI_API_KEY,
+            model=settings.GEMINI_VISION_MODEL,
+        )
+    except MealAiNotConfiguredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "ai_not_configured",
+                "message": str(exc),
+            },
+        ) from exc
+    except MealAiUpstreamError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return MealAiEstimateResponse(**estimated)
 
 
 @router.get("/barcode/{barcode}", response_model=FoodResponse)
