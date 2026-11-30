@@ -12,6 +12,7 @@ import 'package:malvifactor/features/food_logger/providers/food_basket_provider.
 import 'package:malvifactor/features/journal/providers/journal_providers.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
+import 'package:malvifactor/features/strategy/presentation/strategy_screen.dart';
 
 enum AuthStatus { unknown, authenticated, unauthenticated }
 
@@ -20,6 +21,7 @@ class AuthState {
     required this.status,
     this.user,
     this.isLoading = false,
+    this.isOffline = false,
     this.errorMessage,
   });
 
@@ -27,33 +29,40 @@ class AuthState {
       : status = AuthStatus.unknown,
         user = null,
         isLoading = false,
+        isOffline = false,
         errorMessage = null;
 
   const AuthState.unauthenticated({this.errorMessage})
       : status = AuthStatus.unauthenticated,
         user = null,
-        isLoading = false;
+        isLoading = false,
+        isOffline = false;
 
-  const AuthState.authenticated(UserModel this.user)
-      : status = AuthStatus.authenticated,
+  const AuthState.authenticated(
+    UserModel this.user, {
+    this.isOffline = false,
+  })  : status = AuthStatus.authenticated,
         isLoading = false,
         errorMessage = null;
 
   final AuthStatus status;
   final UserModel? user;
   final bool isLoading;
+  final bool isOffline;
   final String? errorMessage;
 
   AuthState copyWith({
     AuthStatus? status,
     UserModel? user,
     bool? isLoading,
+    bool? isOffline,
     String? errorMessage,
   }) {
     return AuthState(
       status: status ?? this.status,
       user: user ?? this.user,
       isLoading: isLoading ?? this.isLoading,
+      isOffline: isOffline ?? this.isOffline,
       errorMessage: errorMessage,
     );
   }
@@ -61,10 +70,19 @@ class AuthState {
 
 class AuthNotifier extends StateNotifier<AuthState> {
   AuthNotifier(this._ref, this._repo) : super(const AuthState.unknown()) {
-    _ref.listen<int>(sessionExpiredProvider, (_, __) {
-      state = const AuthState.unauthenticated(
-        errorMessage: 'Session expirée. Veuillez vous reconnecter.',
+    _ref.listen<SessionExpiredEvent>(sessionExpiredProvider, (_, event) {
+      _ref.read(isOfflineProvider.notifier).setOffline(false);
+      _invalidateUserScopedProviders();
+      state = AuthState.unauthenticated(
+        errorMessage:
+            event.message ?? 'Session expirée. Veuillez vous reconnecter.',
       );
+    });
+    _ref.listen<bool>(isOfflineProvider, (_, offline) {
+      if (state.status == AuthStatus.authenticated &&
+          state.isOffline != offline) {
+        state = state.copyWith(isOffline: offline);
+      }
     });
     restoreSession();
   }
@@ -76,29 +94,88 @@ class AuthNotifier extends StateNotifier<AuthState> {
     await _ref.read(serverConfigProvider.notifier).load();
     final hasToken = await _repo.hasStoredAccessToken();
     if (!hasToken) {
+      _ref.read(isOfflineProvider.notifier).setOffline(false);
       state = const AuthState.unauthenticated();
       return;
     }
 
     try {
       final user = await _repo.fetchCurrentUser();
-      state = AuthState.authenticated(user);
+      _ref.read(isOfflineProvider.notifier).setOffline(false);
+      state = AuthState.authenticated(user, isOffline: false);
       _triggerSilentHealthConnectSync();
-    } catch (_) {
-      await _repo.clearTokens();
-      state = const AuthState.unauthenticated();
+    } catch (e) {
+      if (shouldForceLogoutOnError(e)) {
+        await _repo.clearTokens();
+        _ref.read(isOfflineProvider.notifier).setOffline(false);
+        String? reason;
+        if (e is DioException && isExplicitAccountDisabledError(e)) {
+          reason = extractApiErrorDetail(e.response?.data) ??
+              'Ce compte a été désactivé par l’administrateur.';
+        }
+        state = AuthState.unauthenticated(errorMessage: reason);
+        return;
+      }
+
+      // Network / timeout / temporary 5xx outage:
+      // NEVER clear tokens or kick user back to login.
+      _ref.read(isOfflineProvider.notifier).setOffline(true);
+      final cachedUser = await _repo.readCachedUser();
+      state = AuthState.authenticated(
+        cachedUser ?? UserModel.offlineFallback(),
+        isOffline: true,
+      );
     }
   }
 
   void _invalidateUserScopedProviders() {
     _ref.invalidate(profileProvider);
     _ref.invalidate(dashboardProvider);
+    _ref.invalidate(strategyProvider);
     _ref.invalidate(fullMetricContextProvider);
     _ref.invalidate(journalDayByDateProvider);
     _ref.invalidate(journalWeekLoggedDaysProvider);
     _ref.invalidate(customFoodsProvider);
     _ref.invalidate(foodSuggestionsProvider);
     _ref.invalidate(recipesListProvider);
+  }
+
+  void refreshActiveDataProviders() {
+    _ref.read(profileProvider.notifier).load(silent: true);
+    _ref.invalidate(dashboardProvider);
+    _ref.invalidate(strategyProvider);
+    _ref.invalidate(fullMetricContextProvider);
+    _ref.invalidate(journalDayByDateProvider);
+    _ref.invalidate(journalWeekLoggedDaysProvider);
+  }
+
+  Future<bool> retryConnection() async {
+    try {
+      final user = await _repo.fetchCurrentUser();
+      _ref.read(isOfflineProvider.notifier).setOffline(false);
+      state = AuthState.authenticated(user, isOffline: false);
+      refreshActiveDataProviders();
+      _triggerSilentHealthConnectSync();
+      return true;
+    } catch (e) {
+      if (shouldForceLogoutOnError(e)) {
+        await _repo.clearTokens();
+        _ref.read(isOfflineProvider.notifier).setOffline(false);
+        String? reason;
+        if (e is DioException && isExplicitAccountDisabledError(e)) {
+          reason = extractApiErrorDetail(e.response?.data) ??
+              'Ce compte a été désactivé par l’administrateur.';
+        } else {
+          reason = 'Session expirée. Veuillez vous reconnecter.';
+        }
+        _invalidateUserScopedProviders();
+        state = AuthState.unauthenticated(errorMessage: reason);
+        return false;
+      }
+
+      _ref.read(isOfflineProvider.notifier).setOffline(true);
+      return false;
+    }
   }
 
   Future<bool> login({
@@ -111,14 +188,13 @@ class AuthNotifier extends StateNotifier<AuthState> {
         identifier: identifier,
         password: password,
       );
+      _ref.read(isOfflineProvider.notifier).setOffline(false);
       _invalidateUserScopedProviders();
-      state = AuthState.authenticated(user);
+      state = AuthState.authenticated(user, isOffline: false);
       _triggerSilentHealthConnectSync();
       return true;
     } on DioException catch (e) {
-      final detail = e.response?.data is Map<String, dynamic>
-          ? (e.response?.data['detail'] as String?)
-          : null;
+      final detail = extractApiErrorDetail(e.response?.data);
       final message = detail ??
           (e.type == DioExceptionType.connectionTimeout ||
                   e.type == DioExceptionType.connectionError
@@ -148,13 +224,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
         displayName: displayName,
         password: password,
       );
+      _ref.read(isOfflineProvider.notifier).setOffline(false);
       _invalidateUserScopedProviders();
-      state = AuthState.authenticated(user);
+      state = AuthState.authenticated(user, isOffline: false);
       return true;
     } on DioException catch (e) {
-      final detail = e.response?.data is Map<String, dynamic>
-          ? (e.response?.data['detail'] as String?)
-          : null;
+      final detail = extractApiErrorDetail(e.response?.data);
       final statusCode = e.response?.statusCode;
       final message = detail ??
           (statusCode == 403
@@ -177,7 +252,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     if (state.status != AuthStatus.authenticated) return;
     try {
       final user = await _repo.fetchCurrentUser();
-      state = AuthState.authenticated(user);
+      _ref.read(isOfflineProvider.notifier).setOffline(false);
+      state = AuthState.authenticated(user, isOffline: false);
     } catch (_) {
       // Keep existing state on silent refresh error.
     }
@@ -191,6 +267,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> logout() async {
     await _repo.clearTokens();
+    _ref.read(isOfflineProvider.notifier).setOffline(false);
     _invalidateUserScopedProviders();
     state = const AuthState.unauthenticated();
   }

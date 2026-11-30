@@ -5,6 +5,38 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 
+class WeeklyRecapDay(BaseModel):
+    """Per-day status inside the 7-day weekly check-in recap."""
+
+    date: date
+    day_letter: str
+    kcal: float
+    target_kcal: float | None = None
+    status: Literal["on_target", "over", "under", "missing"]
+
+
+class WeeklyRecapResponse(BaseModel):
+    """Summary of the 7 completed days strictly preceding a weekly check-in."""
+
+    period_start: date
+    period_end: date
+    logged_days: int
+    days_on_target: int
+    avg_kcal: float | None = None
+    avg_protein_g: float | None = None
+    avg_fat_g: float | None = None
+    avg_carbs_g: float | None = None
+    target_kcal: float | None = None
+    target_protein_g: float | None = None
+    trend_weight_start_kg: float | None = None
+    trend_weight_end_kg: float | None = None
+    trend_weight_delta_kg: float | None = None
+    tdee_start_kcal: float | None = None
+    tdee_end_kcal: float | None = None
+    tdee_delta_kcal: float | None = None
+    daily_status: list[WeeklyRecapDay]
+
+
 class CheckinPreviewResponse(BaseModel):
     """Non-persisted preview of the weekly adaptive TDEE check-in."""
 
@@ -30,6 +62,7 @@ class CheckinPreviewResponse(BaseModel):
     is_due: bool
     is_early_available: bool = False
     can_checkin: bool = False
+    weekly_recap: WeeklyRecapResponse | None = None
 
 
 class WeeklyCheckinResponse(BaseModel):

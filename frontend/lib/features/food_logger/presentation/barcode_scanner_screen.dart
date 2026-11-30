@@ -17,7 +17,7 @@ import 'package:malvifactor/features/food_logger/data/barcode_scanner_utils.dart
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/nutrition_label_scanner_screen.dart';
 
-enum UnknownBarcodeAction { scanLabel, manual, cancel }
+enum UnknownBarcodeAction { scanLabel, manual, editCode, cancel }
 
 class BarcodeScanResult {
   const BarcodeScanResult({
@@ -45,6 +45,7 @@ class BarcodeScannerScreen extends ConsumerStatefulWidget {
 class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final TextEditingController _manualController = TextEditingController();
+  final BarcodeFrameStabilizer _frameStabilizer = BarcodeFrameStabilizer();
   MobileScannerController? _scannerController;
 
   late final AnimationController _lockAnimController;
@@ -104,14 +105,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
         detectionSpeed: DetectionSpeed.normal,
         detectionTimeoutMs: 200,
         returnImage: false,
-        formats: const [
-          BarcodeFormat.ean13,
-          BarcodeFormat.ean8,
-          BarcodeFormat.upcA,
-          BarcodeFormat.upcE,
-          BarcodeFormat.code128,
-          BarcodeFormat.itf,
-        ],
+        formats: BarcodeScannerUtils.supportedCameraFormats,
       );
       if (widget.isActive) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -165,6 +159,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
   Future<void> _pauseCameraForFreeze() async {
     final ctrl = _scannerController;
     _cameraStartedAt = null;
+    _frameStabilizer.reset();
     if (ctrl == null) return;
     try {
       if (ctrl.value.isRunning) {
@@ -225,7 +220,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       return;
     }
 
-    final best = BarcodeScannerUtils.pickBestValidBarcode(capture.barcodes);
+    final best = _frameStabilizer.processFrame(capture.barcodes);
     if (best == null) return;
 
     final code = best.rawValue?.trim() ?? '';
@@ -269,6 +264,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
 
   Future<void> _resumeScannerAfterCancel() async {
     _slowLookupTimer?.cancel();
+    _frameStabilizer.reset();
     if (!mounted) return;
     _lockAnimController.stop();
     _lockAnimController.value = 0.0;
@@ -287,29 +283,41 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     }
   }
 
-  Future<void> _openManualBarcodeDialog() async {
-    if (_isHandlingBarcode || _isSearching) return;
-    _isHandlingBarcode = true;
-    await _pauseCameraForFreeze();
-    if (!mounted) return;
+  Future<String?> _showManualBarcodeEntryDialog({String? initialCode}) async {
+    final prefill = initialCode?.trim() ?? '';
+    final ctrl = TextEditingController(text: prefill)
+      ..selection = TextSelection.collapsed(offset: prefill.length);
+    final isCorrection = prefill.isNotEmpty;
 
-    final ctrl = TextEditingController();
     final entered = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('Saisir un code'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          style: AppTheme.numericStyle(fontSize: 16),
-          decoration: const InputDecoration(
-            labelText: 'Code EAN-8 / EAN-13 / UPC',
-            hintText: '3017620422003',
-          ),
-          onSubmitted: (value) => Navigator.of(ctx).pop(value.trim()),
+        title: Text(isCorrection ? 'Corriger le code-barres' : 'Saisir un code'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (isCorrection) ...[
+              const Text(
+                'Ajoutez ou corrigez les chiffres manquants puis relancez la recherche.',
+                style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              style: AppTheme.numericStyle(fontSize: 16),
+              decoration: const InputDecoration(
+                labelText: 'Code EAN-8 / EAN-13 / UPC',
+                hintText: '3017620422003',
+              ),
+              onSubmitted: (value) => Navigator.of(ctx).pop(value.trim()),
+            ),
+          ],
         ),
         actions: [
           TextButton(
@@ -324,6 +332,16 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       ),
     );
     ctrl.dispose();
+    return entered;
+  }
+
+  Future<void> _openManualBarcodeDialog() async {
+    if (_isHandlingBarcode || _isSearching) return;
+    _isHandlingBarcode = true;
+    await _pauseCameraForFreeze();
+    if (!mounted) return;
+
+    final entered = await _showManualBarcodeEntryDialog();
 
     if (!mounted) return;
     if (entered != null && entered.isNotEmpty) {
@@ -392,6 +410,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       if (activeZoom > 0.0) {
         unawaited(ctrl.setZoomScale(activeZoom).catchError((_) {}));
       }
+      _frameStabilizer.reset();
       _cameraStartedAt = DateTime.now();
     } on MobileScannerException catch (e) {
       if (!mounted) return;
@@ -512,9 +531,83 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Code-barres non reconnu'),
-        content: Text(
-          'Le code EAN $barcode est introuvable sur Open Food Facts.\n\nSouhaitez-vous scanner l’étiquette nutritionnelle ou saisir les valeurs manuellement ?',
-          style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Code lu',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textMuted,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          barcode,
+                          style: AppTheme.numericStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(dialogContext)
+                        .pop(UnknownBarcodeAction.editCode),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: AppColors.calories,
+                      side: BorderSide(
+                        color: AppColors.calories.withValues(alpha: 0.55),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    icon: const Icon(LucideIcons.pencil, size: 13),
+                    label: const Text(
+                      'Corriger le code',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Ce produit est introuvable sur Open Food Facts.\n\nVous pouvez corriger le code ci-dessus s’il manque des chiffres, scanner l’étiquette nutritionnelle ou saisir les valeurs manuellement.',
+              style: TextStyle(
+                fontSize: 13,
+                color: AppColors.textSecondary,
+                height: 1.35,
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
@@ -540,6 +633,17 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     if (!mounted) return;
     if (action == null || action == UnknownBarcodeAction.cancel) {
       await _resumeScannerAfterCancel();
+      return;
+    }
+
+    if (action == UnknownBarcodeAction.editCode) {
+      final edited = await _showManualBarcodeEntryDialog(initialCode: barcode);
+      if (!mounted) return;
+      if (edited != null && edited.isNotEmpty) {
+        await _lookupBarcode(edited, withLockShowcase: false);
+      } else {
+        await _resumeScannerAfterCancel();
+      }
       return;
     }
 

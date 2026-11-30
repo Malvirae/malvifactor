@@ -90,18 +90,29 @@ void main() {
       );
     });
 
-    test('validates numeric Code128 / ITF between 8 and 14 digits', () {
+    test('rejects ITF completely and validates numeric Code128 (8..14 digits)', () {
       expect(
-        BarcodeScannerUtils.isValidFoodBarcode(
-          '20012345',
-          format: BarcodeFormat.code128,
-        ),
-        isTrue,
+        BarcodeScannerUtils.supportedCameraFormats,
+        isNot(contains(BarcodeFormat.itf)),
       );
       expect(
         BarcodeScannerUtils.isValidFoodBarcode(
           '12345678901234',
           format: BarcodeFormat.itf,
+        ),
+        isFalse,
+      );
+      expect(
+        BarcodeScannerUtils.isValidFoodBarcode(
+          '301762042200',
+          format: BarcodeFormat.itf,
+        ),
+        isFalse,
+      );
+      expect(
+        BarcodeScannerUtils.isValidFoodBarcode(
+          '20012345',
+          format: BarcodeFormat.code128,
         ),
         isTrue,
       );
@@ -118,6 +129,54 @@ void main() {
           format: BarcodeFormat.code128,
         ),
         isFalse,
+      );
+    });
+
+    test('BarcodeFrameStabilizer locks retail formats on frame 1 and requires 3 identical frames for Code128', () {
+      final stabilizer = BarcodeFrameStabilizer();
+      const validEan13 = Barcode(
+        rawValue: '3017620422003',
+        format: BarcodeFormat.ean13,
+      );
+      const validEan8 = Barcode(
+        rawValue: '96385074',
+        format: BarcodeFormat.ean8,
+      );
+      const code128A = Barcode(
+        rawValue: '200123456789',
+        format: BarcodeFormat.code128,
+      );
+      const code128B = Barcode(
+        rawValue: '200123456790',
+        format: BarcodeFormat.code128,
+      );
+      const itfTruncated = Barcode(
+        rawValue: '3017620422',
+        format: BarcodeFormat.itf,
+      );
+
+      // ITF is always rejected, even across 3+ consecutive frames.
+      expect(stabilizer.processFrame([itfTruncated]), isNull);
+      expect(stabilizer.processFrame([itfTruncated]), isNull);
+      expect(stabilizer.processFrame([itfTruncated]), isNull);
+
+      // Retail EAN-13 and EAN-8 lock immediately on frame 1.
+      expect(stabilizer.processFrame([validEan13])?.rawValue, equals('3017620422003'));
+      expect(stabilizer.processFrame([validEan8])?.rawValue, equals('96385074'));
+
+      // Code128 requires 3 strictly identical consecutive frames.
+      expect(stabilizer.processFrame([code128A]), isNull);
+      expect(stabilizer.processFrame([code128A]), isNull);
+      // Interrupted by a different Code128 resets streak to 1.
+      expect(stabilizer.processFrame([code128B]), isNull);
+      expect(stabilizer.processFrame([code128B]), isNull);
+      expect(stabilizer.processFrame([code128B])?.rawValue, equals('200123456790'));
+
+      // A complete EAN-13 arriving on frame 2 immediately preempts pending Code128.
+      expect(stabilizer.processFrame([code128A]), isNull);
+      expect(
+        stabilizer.processFrame([code128A, validEan13])?.rawValue,
+        equals('3017620422003'),
       );
     });
 

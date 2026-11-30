@@ -73,6 +73,45 @@ class DailyTdeeSeriesResult:
     algorithm_status: AlgorithmStatus
     tdee_deltas: dict[str, float | None]
     weight_trend_deltas: dict[str, float | None]
+    earliest_history_day: date | None = None
+
+
+FRENCH_WEEKDAY_LETTERS: tuple[str, ...] = ("L", "M", "M", "J", "V", "S", "D")
+WeeklyRecapDayStatus = Literal["on_target", "over", "under", "missing"]
+
+
+@dataclass(slots=True)
+class WeeklyRecapDayResult:
+    """Single day status inside the 7-day weekly check-in recap."""
+
+    date: date
+    day_letter: str
+    kcal: float
+    target_kcal: float | None
+    status: WeeklyRecapDayStatus
+
+
+@dataclass(slots=True)
+class WeeklyRecapResult:
+    """7-day completed weekly recap displayed before accepting a check-in."""
+
+    period_start: date
+    period_end: date
+    logged_days: int
+    days_on_target: int
+    avg_kcal: float | None
+    avg_protein_g: float | None
+    avg_fat_g: float | None
+    avg_carbs_g: float | None
+    target_kcal: float | None
+    target_protein_g: float | None
+    trend_weight_start_kg: float | None
+    trend_weight_end_kg: float | None
+    trend_weight_delta_kg: float | None
+    tdee_start_kcal: float | None
+    tdee_end_kcal: float | None
+    tdee_delta_kcal: float | None
+    daily_status: list[WeeklyRecapDayResult]
 
 
 def normalize_target_rate(goal_type: str, target_rate_kg_per_week: float) -> float:
@@ -607,4 +646,199 @@ def simulate_daily_tdee_series_pure(
         algorithm_status=status,
         tdee_deltas=tdee_deltas,
         weight_trend_deltas=weight_trend_deltas,
+        earliest_history_day=earliest_history_day,
+    )
+
+
+def compute_weekly_recap_pure(
+    *,
+    checkin_date: date,
+    daily_macros: dict[date, tuple[float, float, float, float]],
+    target_history: Sequence[tuple[date, float, float]],
+    fallback_target_kcal: float,
+    fallback_target_protein_g: float,
+    weight_by_date: dict[date, float],
+    daily_tdee: dict[date, float],
+    earliest_history_day: date | None = None,
+) -> WeeklyRecapResult:
+    """Compute a 7-day recap over the 7 completed days strictly preceding checkin_date.
+
+    - `[period_start, period_end]` = `[checkin_date - 7d, checkin_date - 1d]`.
+    - Each day is evaluated against its versioned target from `target_history`:
+      - `missing`: empty or `< 50%` of daily `target_kcal`
+      - `on_target`: within `±10%` of daily `target_kcal`
+      - `over`: `> +10%` above daily `target_kcal`
+      - `under`: logged (`>= 50%`) but `< -10%` below daily `target_kcal`
+    - Macro/calorie averages are computed strictly across valid logged days (`!= missing`),
+      returning `None` when `logged_days == 0`.
+    """
+    period_end = checkin_date - timedelta(days=1)
+    period_start = period_end - timedelta(days=6)
+
+    ordered_targets = sorted(target_history, key=lambda row: row[0])
+    target_idx = 0
+    if ordered_targets:
+        active_kcal = float(ordered_targets[0][1])
+        active_prot = float(ordered_targets[0][2])
+    else:
+        active_kcal = float(fallback_target_kcal)
+        active_prot = float(fallback_target_protein_g)
+
+    daily_status: list[WeeklyRecapDayResult] = []
+    logged_days = 0
+    days_on_target = 0
+    sum_kcal = 0.0
+    sum_prot = 0.0
+    sum_fat = 0.0
+    sum_carbs = 0.0
+    week_target_kcals: list[float] = []
+    week_target_prots: list[float] = []
+
+    for offset in range(7):
+        day = period_start + timedelta(days=offset)
+        while target_idx < len(ordered_targets) and ordered_targets[target_idx][0] <= day:
+            row_kcal = float(ordered_targets[target_idx][1])
+            row_prot = float(ordered_targets[target_idx][2])
+            if row_kcal > 0:
+                active_kcal = row_kcal
+                active_prot = row_prot
+            target_idx += 1
+
+        day_target_kcal: float | None = round(active_kcal, 0) if active_kcal > 0 else None
+        if active_kcal > 0:
+            week_target_kcals.append(active_kcal)
+        if active_prot > 0:
+            week_target_prots.append(active_prot)
+
+        raw_kcal, raw_prot, raw_fat, raw_carbs = daily_macros.get(
+            day, (0.0, 0.0, 0.0, 0.0)
+        )
+        day_kcal = round(max(0.0, float(raw_kcal)), 1)
+        day_prot = max(0.0, float(raw_prot))
+        day_fat = max(0.0, float(raw_fat))
+        day_carbs = max(0.0, float(raw_carbs))
+
+        day_status: WeeklyRecapDayStatus
+        if day_kcal <= 0.0:
+            day_status = "missing"
+        elif day_target_kcal is not None and day_target_kcal > 0.0:
+            if day_kcal < (MIN_VALID_INTAKE_RATIO * day_target_kcal - 1e-6):
+                day_status = "missing"
+            else:
+                logged_days += 1
+                sum_kcal += day_kcal
+                sum_prot += day_prot
+                sum_fat += day_fat
+                sum_carbs += day_carbs
+                low_bound = 0.90 * day_target_kcal - 1e-6
+                high_bound = 1.10 * day_target_kcal + 1e-6
+                if low_bound <= day_kcal <= high_bound:
+                    day_status = "on_target"
+                    days_on_target += 1
+                elif day_kcal > high_bound:
+                    day_status = "over"
+                else:
+                    day_status = "under"
+        else:
+            logged_days += 1
+            sum_kcal += day_kcal
+            sum_prot += day_prot
+            sum_fat += day_fat
+            sum_carbs += day_carbs
+            day_status = "under"
+
+        daily_status.append(
+            WeeklyRecapDayResult(
+                date=day,
+                day_letter=FRENCH_WEEKDAY_LETTERS[day.weekday()],
+                kcal=day_kcal,
+                target_kcal=day_target_kcal,
+                status=day_status,
+            )
+        )
+
+    if logged_days > 0:
+        avg_kcal: float | None = round(sum_kcal / logged_days, 1)
+        avg_protein_g: float | None = round(sum_prot / logged_days, 1)
+        avg_fat_g: float | None = round(sum_fat / logged_days, 1)
+        avg_carbs_g: float | None = round(sum_carbs / logged_days, 1)
+    else:
+        avg_kcal = None
+        avg_protein_g = None
+        avg_fat_g = None
+        avg_carbs_g = None
+
+    target_kcal: float | None = (
+        round(sum(week_target_kcals) / len(week_target_kcals), 0)
+        if week_target_kcals
+        else None
+    )
+    target_protein_g: float | None = (
+        round(sum(week_target_prots) / len(week_target_prots), 1)
+        if week_target_prots
+        else None
+    )
+
+    # Trend weight evolution over the elapsed 7-day week (never extrapolating beyond latest weigh-in).
+    weight_dates = sorted(d for d in weight_by_date.keys() if d <= checkin_date)
+    weight_trends = [float(weight_by_date[d]) for d in weight_dates]
+
+    trend_weight_start_kg: float | None = None
+    trend_weight_end_kg: float | None = None
+    trend_weight_delta_kg: float | None = None
+    if weight_dates and weight_dates[-1] >= period_start:
+        w_end_date = min(checkin_date, weight_dates[-1])
+        w_start_date = max(period_start, weight_dates[0])
+        trend_weight_end_kg = round(
+            interpolate_trend(w_end_date, weight_dates, weight_trends), 2
+        )
+        if w_end_date > w_start_date:
+            trend_weight_start_kg = round(
+                interpolate_trend(w_start_date, weight_dates, weight_trends), 2
+            )
+            trend_weight_delta_kg = round(
+                trend_weight_end_kg - trend_weight_start_kg, 2
+            )
+
+    # TDEE evolution over the elapsed 7-day week.
+    tdee_start_kcal: float | None = None
+    tdee_end_kcal: float | None = None
+    tdee_delta_kcal: float | None = None
+    raw_end_tdee = daily_tdee.get(checkin_date)
+    if raw_end_tdee is not None and raw_end_tdee > 0:
+        tdee_end_kcal = round(float(raw_end_tdee), 0)
+        if (
+            period_start in daily_tdee
+            and daily_tdee[period_start] > 0
+            and (earliest_history_day is None or earliest_history_day <= period_start)
+        ):
+            tdee_start_kcal = round(float(daily_tdee[period_start]), 0)
+            tdee_delta_kcal = round(tdee_end_kcal - tdee_start_kcal, 0)
+        elif (
+            earliest_history_day is not None
+            and period_start < earliest_history_day < checkin_date
+            and earliest_history_day in daily_tdee
+            and daily_tdee[earliest_history_day] > 0
+        ):
+            tdee_start_kcal = round(float(daily_tdee[earliest_history_day]), 0)
+            tdee_delta_kcal = round(tdee_end_kcal - tdee_start_kcal, 0)
+
+    return WeeklyRecapResult(
+        period_start=period_start,
+        period_end=period_end,
+        logged_days=logged_days,
+        days_on_target=days_on_target,
+        avg_kcal=avg_kcal,
+        avg_protein_g=avg_protein_g,
+        avg_fat_g=avg_fat_g,
+        avg_carbs_g=avg_carbs_g,
+        target_kcal=target_kcal,
+        target_protein_g=target_protein_g,
+        trend_weight_start_kg=trend_weight_start_kg,
+        trend_weight_end_kg=trend_weight_end_kg,
+        trend_weight_delta_kg=trend_weight_delta_kg,
+        tdee_start_kcal=tdee_start_kcal,
+        tdee_end_kcal=tdee_end_kcal,
+        tdee_delta_kcal=tdee_delta_kcal,
+        daily_status=daily_status,
     )

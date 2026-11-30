@@ -6,6 +6,27 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 class BarcodeScannerUtils {
   const BarcodeScannerUtils._();
 
+  /// Supported camera formats for food scanning.
+  ///
+  /// Explicitly EXCLUDES `BarcodeFormat.itf` (carton/logistics format without
+  /// mandatory checksum that frequently misreads truncated digit pairs on curved
+  /// bottles and locks on the 1st frame).
+  static const List<BarcodeFormat> supportedCameraFormats = [
+    BarcodeFormat.ean13,
+    BarcodeFormat.ean8,
+    BarcodeFormat.upcA,
+    BarcodeFormat.upcE,
+    BarcodeFormat.code128,
+  ];
+
+  /// Retail formats with strict checksum validation accepted on the 1st frame.
+  static bool isInstantRetailFormat(BarcodeFormat format) {
+    return format == BarcodeFormat.ean13 ||
+        format == BarcodeFormat.ean8 ||
+        format == BarcodeFormat.upcA ||
+        format == BarcodeFormat.upcE;
+  }
+
   /// Strict GS1 modulo-10 checksum validation for EAN-8 (8), UPC-A (12),
   /// EAN-13 (13), and GTIN-14 (14) numeric codes.
   static bool isValidGs1Checksum(String raw) {
@@ -61,10 +82,12 @@ class BarcodeScannerUtils {
     return isValidGs1Checksum(expanded);
   }
 
-  /// Validate a detected food barcode immediately on the 1st frame:
-  /// - EAN-13 / EAN-8 / UPC-A: strict GS1 modulo-10 checksum.
-  /// - UPC-E: expansion to UPC-A + modulo-10 checksum (or 12-digit expanded UPC-A).
-  /// - Code128 / ITF: numeric only, 8 to 14 digits.
+  /// Validate a detected food barcode:
+  /// - EAN-13 / EAN-8 / UPC-A: strict GS1 modulo-10 checksum (1st-frame instant).
+  /// - UPC-E: expansion to UPC-A + modulo-10 checksum (1st-frame instant).
+  /// - Code128: numeric only, 8 to 14 digits (requires 3 consecutive identical
+  ///   frames via [BarcodeFrameStabilizer] before locking).
+  /// - ITF: ALWAYS rejected to prevent truncated digit-pair misreads on bottles.
   static bool isValidFoodBarcode(
     String raw, {
     BarcodeFormat format = BarcodeFormat.unknown,
@@ -83,8 +106,9 @@ class BarcodeScannerUtils {
         if (code.length == 12) return isValidGs1Checksum(code);
         return isValidUpcE(code);
       case BarcodeFormat.code128:
-      case BarcodeFormat.itf:
         return RegExp(r'^\d{8,14}$').hasMatch(code);
+      case BarcodeFormat.itf:
+        return false;
       default:
         if (code.length == 8 || code.length == 12 || code.length == 13) {
           return isValidGs1Checksum(code) || isValidUpcE(code);
@@ -105,7 +129,6 @@ class BarcodeScannerUtils {
       case BarcodeFormat.upcE:
         return 250 + len;
       case BarcodeFormat.code128:
-      case BarcodeFormat.itf:
         return 100 + len;
       default:
         return len;
@@ -238,5 +261,46 @@ class BarcodeScannerUtils {
     top = top.clamp(minTop, maxTop);
 
     return Rect.fromLTWH(left, top, width, height);
+  }
+}
+
+/// Multi-frame stabilizer ensuring strict retail barcodes lock instantaneously
+/// on frame 1 while `BarcodeFormat.code128` requires 3 strictly identical
+/// consecutive frames so a partial Code128 never preempts a complete EAN-13.
+class BarcodeFrameStabilizer {
+  static const int requiredCode128Frames = 3;
+
+  String? _lastCode128;
+  int _code128Streak = 0;
+
+  void reset() {
+    _lastCode128 = null;
+    _code128Streak = 0;
+  }
+
+  Barcode? processFrame(List<Barcode> barcodes) {
+    final best = BarcodeScannerUtils.pickBestValidBarcode(barcodes);
+    if (best == null) {
+      reset();
+      return null;
+    }
+
+    if (best.format == BarcodeFormat.code128) {
+      final code = (best.rawValue ?? '').trim();
+      if (code == _lastCode128) {
+        _code128Streak += 1;
+      } else {
+        _lastCode128 = code;
+        _code128Streak = 1;
+      }
+      if (_code128Streak >= requiredCode128Frames) {
+        reset();
+        return best;
+      }
+      return null;
+    }
+
+    reset();
+    return best;
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'package:malvifactor/core/config/server_config_provider.dart';
 import 'package:malvifactor/core/network/dio_client.dart';
+import 'package:malvifactor/core/storage/session_cache.dart';
 
 class UserModel {
   const UserModel({
@@ -27,6 +28,32 @@ class UserModel {
   final int? householdId;
   final String? householdName;
   final DateTime createdAt;
+
+  factory UserModel.offlineFallback() {
+    return UserModel(
+      id: 'offline-session',
+      email: '',
+      username: 'hors-ligne',
+      displayName: 'Mode hors-ligne',
+      isAdmin: false,
+      isActive: true,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'email': email,
+      'username': username,
+      'display_name': displayName,
+      'is_admin': isAdmin,
+      'is_active': isActive,
+      'household_id': householdId,
+      'household_name': householdName,
+      'created_at': createdAt.toIso8601String(),
+    };
+  }
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
     return UserModel(
@@ -127,17 +154,32 @@ class AuthRepository {
 
   Future<UserModel> fetchCurrentUser() async {
     final response = await dio.get<Map<String, dynamic>>('/api/v1/auth/me');
-    return UserModel.fromJson(response.data!);
+    final user = UserModel.fromJson(response.data!);
+    await SessionCache.saveUserJson(user.toJson());
+    return user;
+  }
+
+  Future<UserModel?> readCachedUser() async {
+    final json = await SessionCache.readUserJson();
+    if (json == null) return null;
+    try {
+      return UserModel.fromJson(json);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<bool> hasStoredAccessToken() async {
-    final token = await storage.read(key: accessTokenStorageKey);
-    return token != null && token.isNotEmpty;
+    final access = await storage.read(key: accessTokenStorageKey);
+    if (access != null && access.isNotEmpty) return true;
+    final refresh = await storage.read(key: refreshTokenStorageKey);
+    return refresh != null && refresh.isNotEmpty;
   }
 
   Future<void> clearTokens() async {
     await storage.delete(key: accessTokenStorageKey);
     await storage.delete(key: refreshTokenStorageKey);
+    await SessionCache.clearAll();
   }
 }
 

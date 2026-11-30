@@ -9,6 +9,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.food import Food, FoodSource
+from app.services.barcode_utils import build_barcode_lookup_candidates
 from app.services.serving_parser import parse_off_serving
 
 OPENFOODFACTS_API_URL = "https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
@@ -89,91 +90,109 @@ async def get_or_fetch_food_by_barcode(
 ) -> Food:
     """Return household's custom food for barcode first, else global OFF cache, else fetch OFF.
 
+    Supports automatic UPC-A (12 digits) <-> EAN-13 (0-prefixed 13 digits) fallback.
     Never returns another household's custom/scanned food.
     """
-    clean_barcode = barcode.strip().replace(" ", "")
-    if not clean_barcode:
+    candidates = build_barcode_lookup_candidates(barcode)
+    if not candidates:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Code-barres invalide",
         )
 
-    if household_id is not None:
-        household_custom_result = await db.execute(
-            select(Food)
-            .where(
-                Food.source == FoodSource.CUSTOM,
-                Food.household_id == household_id,
-                Food.external_id == clean_barcode,
+    # 1. Household / user custom foods (strictly scoped, exact candidate prioritized)
+    for candidate in candidates:
+        if household_id is not None:
+            household_custom_result = await db.execute(
+                select(Food)
+                .where(
+                    Food.source == FoodSource.CUSTOM,
+                    Food.household_id == household_id,
+                    Food.external_id == candidate,
+                )
+                .order_by(desc(Food.created_at))
+                .limit(1)
             )
-            .order_by(desc(Food.created_at))
-            .limit(1)
-        )
-        household_custom_food = household_custom_result.scalar_one_or_none()
-        if household_custom_food is not None:
-            return household_custom_food
-    elif user_id is not None:
-        user_custom_result = await db.execute(
+            household_custom_food = household_custom_result.scalar_one_or_none()
+            if household_custom_food is not None:
+                return household_custom_food
+        elif user_id is not None:
+            user_custom_result = await db.execute(
+                select(Food)
+                .where(
+                    Food.source == FoodSource.CUSTOM,
+                    Food.household_id.is_(None),
+                    Food.created_by_user_id == user_id,
+                    Food.external_id == candidate,
+                )
+                .order_by(desc(Food.created_at))
+                .limit(1)
+            )
+            user_custom_food = user_custom_result.scalar_one_or_none()
+            if user_custom_food is not None:
+                return user_custom_food
+
+    # 2. Global OpenFoodFacts local cache (exact candidate prioritized)
+    for candidate in candidates:
+        existing_result = await db.execute(
             select(Food)
             .where(
-                Food.source == FoodSource.CUSTOM,
+                Food.source == FoodSource.OFF,
                 Food.household_id.is_(None),
-                Food.created_by_user_id == user_id,
-                Food.external_id == clean_barcode,
+                Food.external_id == candidate,
             )
-            .order_by(desc(Food.created_at))
+            .order_by(Food.created_at.asc())
             .limit(1)
         )
-        user_custom_food = user_custom_result.scalar_one_or_none()
-        if user_custom_food is not None:
-            return user_custom_food
+        cached_food = existing_result.scalar_one_or_none()
+        if cached_food is not None:
+            return cached_food
 
-    existing_result = await db.execute(
-        select(Food)
-        .where(
-            Food.source == FoodSource.OFF,
-            Food.household_id.is_(None),
-            Food.external_id == clean_barcode,
-        )
-        .order_by(Food.created_at.asc())
-        .limit(1)
-    )
-    cached_food = existing_result.scalar_one_or_none()
-    if cached_food is not None:
-        return cached_food
+    # 3. Live OpenFoodFacts API with automatic UPC-A <-> EAN-13 fallback
+    matched_code: str | None = None
+    matched_product: dict[str, Any] | None = None
+    upstream_error: HTTPException | None = None
 
-    url = OPENFOODFACTS_API_URL.format(barcode=clean_barcode)
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(url, headers={"User-Agent": USER_AGENT})
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Erreur lors de la communication avec Open Food Facts",
-        ) from exc
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for candidate in candidates:
+            url = OPENFOODFACTS_API_URL.format(barcode=candidate)
+            try:
+                response = await client.get(url, headers={"User-Agent": USER_AGENT})
+            except httpx.HTTPError as exc:
+                upstream_error = HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Erreur lors de la communication avec Open Food Facts",
+                )
+                upstream_error.__cause__ = exc
+                continue
 
-    if response.status_code == status.HTTP_404_NOT_FOUND:
+            if response.status_code == status.HTTP_404_NOT_FOUND:
+                continue
+            if response.status_code >= 400:
+                upstream_error = HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Réponse invalide d'Open Food Facts",
+                )
+                continue
+
+            payload: dict[str, Any] = response.json()
+            if payload.get("status") == 1 and isinstance(payload.get("product"), dict):
+                matched_code = candidate
+                matched_product = payload["product"]
+                break
+
+    if matched_product is None or matched_code is None:
+        if upstream_error is not None:
+            raise upstream_error
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Produit introuvable sur Open Food Facts",
         )
-    if response.status_code >= 400:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Réponse invalide d'Open Food Facts",
-        )
 
-    payload: dict[str, Any] = response.json()
-    if payload.get("status") != 1 or not isinstance(payload.get("product"), dict):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Produit introuvable sur Open Food Facts",
-        )
-
-    product = payload["product"]
+    product = matched_product
     name = (
         str(product.get("product_name_fr") or product.get("product_name") or "").strip()
-        or f"Produit {clean_barcode}"
+        or f"Produit {matched_code}"
     )[:255]
     brand = _clean_comma_list(product.get("brands"))
     stores = _clean_comma_list(product.get("stores"))
@@ -192,7 +211,7 @@ async def get_or_fetch_food_by_barcode(
 
     food = Food(
         source=FoodSource.OFF,
-        external_id=clean_barcode,
+        external_id=matched_code,
         name=name,
         brand=brand,
         stores=stores,

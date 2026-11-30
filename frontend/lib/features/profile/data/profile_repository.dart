@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'package:malvifactor/core/network/dio_client.dart';
+import 'package:malvifactor/core/storage/session_cache.dart';
 
 class UserProfileModel {
   const UserProfileModel({
@@ -88,6 +89,37 @@ class UserProfileModel {
       updatedAt: DateTime.parse(json['updated_at'] as String),
     );
   }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'user_id': userId,
+      'sex': sex,
+      'birth_date': DateFormat('yyyy-MM-dd').format(birthDate),
+      'height_cm': heightCm,
+      'activity_level': activityLevel,
+      'goal_type': goalType,
+      'target_rate_kg_per_week': targetRateKgPerWeek,
+      'protein_preference': proteinPreference,
+      'diet_style': dietStyle,
+      'checkin_day': checkinDay,
+      'initial_tdee_kcal': initialTdeeKcal,
+      'current_tdee_kcal': currentTdeeKcal,
+      'current_calorie_target': currentCalorieTarget,
+      'current_protein_g': currentProteinG,
+      'current_fat_g': currentFatG,
+      'current_carbs_g': currentCarbsG,
+      'target_weight_kg': targetWeightKg,
+      'goal_start_weight_kg': goalStartWeightKg,
+      'goal_started_at': goalStartedAt != null
+          ? DateFormat('yyyy-MM-dd').format(goalStartedAt!)
+          : null,
+      'onboarding_completed': onboardingCompleted,
+      'is_admin': isAdmin,
+      'household_id': householdId,
+      'household_name': householdName,
+      'updated_at': updatedAt.toIso8601String(),
+    };
+  }
 }
 
 class ProfileRepository {
@@ -97,7 +129,19 @@ class ProfileRepository {
 
   Future<UserProfileModel> fetchProfile() async {
     final res = await _dio.get<Map<String, dynamic>>('/api/v1/profile');
-    return UserProfileModel.fromJson(res.data!);
+    final profile = UserProfileModel.fromJson(res.data!);
+    await SessionCache.saveProfileJson(profile.toJson());
+    return profile;
+  }
+
+  Future<UserProfileModel?> readCachedProfile() async {
+    final json = await SessionCache.readProfileJson();
+    if (json == null) return null;
+    try {
+      return UserProfileModel.fromJson(json);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<UserProfileModel> updateProfile({
@@ -134,7 +178,9 @@ class ProfileRepository {
       '/api/v1/profile',
       data: payload,
     );
-    return UserProfileModel.fromJson(res.data!);
+    final profile = UserProfileModel.fromJson(res.data!);
+    await SessionCache.saveProfileJson(profile.toJson());
+    return profile;
   }
 
   Future<UserProfileModel> completeOnboarding({
@@ -181,7 +227,9 @@ class ProfileRepository {
       '/api/v1/profile',
       data: payload,
     );
-    return UserProfileModel.fromJson(res.data!);
+    final profile = UserProfileModel.fromJson(res.data!);
+    await SessionCache.saveProfileJson(profile.toJson());
+    return profile;
   }
 }
 

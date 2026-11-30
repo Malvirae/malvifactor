@@ -585,103 +585,440 @@ class _CheckinReviewSheetState extends ConsumerState<_CheckinReviewSheet> {
     final p = widget.preview;
     final prof = widget.profile;
     final weightDelta = p.endTrendWeightKg - p.startTrendWeightKg;
+    final maxHeight = MediaQuery.of(context).size.height * 0.90;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                p.isEarlyAvailable && !p.isDue
+                    ? 'Check-In hebdomadaire (Early)'
+                    : 'Check-In hebdomadaire',
+                style:
+                    const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Fenêtre TDEE : ${DateFormat('dd/MM').format(p.periodStart)} → ${DateFormat('dd/MM').format(p.periodEnd)} · Confiance : ${p.confidence.toUpperCase()}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              if (p.weeklyRecap != null) ...[
+                const SizedBox(height: 16),
+                _WeeklyRecapCard(recap: p.weeklyRecap!),
+              ],
+              const SizedBox(height: 14),
+              Container(
+                decoration: AppTheme.matteCardDecoration(),
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Nouvelles cibles proposées',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _CompareRow(
+                      label: 'Apport moyen (${p.daysLoggedCount} j / ${p.windowDays} j)',
+                      value: '${p.avgIntakeKcal.round()} kcal/j',
+                    ),
+                    const SizedBox(height: 8),
+                    _CompareRow(
+                      label: 'Variation tendance (${p.windowDays} j)',
+                      value:
+                          '${weightDelta >= 0 ? '+' : ''}${weightDelta.toStringAsFixed(2).replaceAll('.', ',')} kg',
+                    ),
+                    const SizedBox(height: 8),
+                    _CompareRow(
+                      label: 'TDEE estimé',
+                      value:
+                          '${p.previousTdeeKcal.round()} → ${p.calculatedTdeeKcal.round()} kcal',
+                    ),
+                    const Divider(height: 20),
+                    _CompareRow(
+                      label: 'Cible calorique',
+                      value:
+                          '${prof.currentCalorieTarget.round()} → ${p.newCalorieTarget.round()} kcal',
+                      highlightColor: AppColors.calories,
+                    ),
+                    const SizedBox(height: 6),
+                    _CompareRow(
+                      label: 'Protéines',
+                      value:
+                          '${prof.currentProteinG.round()}g → ${p.newProteinG.round()}g',
+                      highlightColor: AppColors.protein,
+                    ),
+                    const SizedBox(height: 6),
+                    _CompareRow(
+                      label: 'Lipides',
+                      value:
+                          '${prof.currentFatG.round()}g → ${p.newFatG.round()}g',
+                      highlightColor: AppColors.fat,
+                    ),
+                    const SizedBox(height: 6),
+                    _CompareRow(
+                      label: 'Glucides',
+                      value:
+                          '${prof.currentCarbsG.round()}g → ${p.newCarbsG.round()}g',
+                      highlightColor: AppColors.carbs,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton(
+                onPressed: (_submitting || !p.canCheckin) ? null : _accept,
+                child: _submitting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.background,
+                        ),
+                      )
+                    : const Text('Accepter et appliquer ces macros'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WeeklyRecapCard extends StatelessWidget {
+  const _WeeklyRecapCard({required this.recap});
+
+  final WeeklyRecapModel recap;
+
+  String _fmtFrenchDecimal(double value, {int decimals = 1, bool signed = false}) {
+    final prefix = signed && value > 0 ? '+' : '';
+    return '$prefix${value.toStringAsFixed(decimals).replaceAll('.', ',')}';
+  }
+
+  String _fmtSignedInt(double value, String unit) {
+    final rounded = value.round();
+    if (rounded == 0) return 'Dans la cible';
+    final sign = rounded > 0 ? '+' : '';
+    return '$sign$rounded $unit vs cible';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const green = Color(0xFF4ADE80);
+    const orange = Color(0xFFFB923C);
+
+    final days = recap.dailyStatus;
+    final firstLetter = days.isNotEmpty ? days.first.dayLetter : 'L';
+    final lastLetter = days.isNotEmpty ? days.last.dayLetter : 'D';
+    final loggedLabel =
+        '${recap.loggedDays}/7 ${recap.loggedDays > 1 ? 'jours loggés' : 'jour loggé'} · ${recap.daysOnTarget} dans la cible';
+
+    // 1. Calories KPI
+    final calValue = recap.avgKcal != null
+        ? '${recap.avgKcal!.round()} kcal'
+        : '—';
+    String calSub = 'Aucun jour loggé';
+    Color calSubColor = AppColors.textMuted;
+    if (recap.avgKcal != null && recap.targetKcal != null && recap.targetKcal! > 0) {
+      final delta = recap.avgKcal! - recap.targetKcal!;
+      calSub = _fmtSignedInt(delta, 'kcal');
+      calSubColor = delta.abs() <= recap.targetKcal! * 0.10
+          ? green
+          : orange;
+    } else if (recap.avgKcal != null) {
+      calSub = 'Moy. sur ${recap.loggedDays} j';
+    }
+
+    // 2. Protein KPI
+    final protValue = recap.avgProteinG != null
+        ? '${recap.avgProteinG!.round()} g'
+        : '—';
+    String protSub = 'Aucun jour loggé';
+    Color protSubColor = AppColors.textMuted;
+    if (recap.avgProteinG != null &&
+        recap.targetProteinG != null &&
+        recap.targetProteinG! > 0) {
+      final delta = recap.avgProteinG! - recap.targetProteinG!;
+      protSub = _fmtSignedInt(delta, 'g');
+      protSubColor = delta >= -5 ? green : orange;
+    } else if (recap.avgProteinG != null) {
+      protSub = 'Moy. sur ${recap.loggedDays} j';
+    }
+
+    // 3. Trend Weight KPI
+    final weightValue = recap.trendWeightEndKg != null
+        ? '${_fmtFrenchDecimal(recap.trendWeightEndKg!, decimals: 1)} kg'
+        : '—';
+    String weightSub = 'Pesées insuffisantes';
+    Color weightSubColor = AppColors.textMuted;
+    if (recap.trendWeightDeltaKg != null) {
+      final d = recap.trendWeightDeltaKg!;
+      final arrow = d < -0.02
+          ? '↘'
+          : d > 0.02
+              ? '↗'
+              : '→';
+      weightSub = '$arrow ${_fmtFrenchDecimal(d, decimals: 2, signed: true)} kg';
+      weightSubColor = AppColors.textSecondary;
+    } else if (recap.trendWeightEndKg != null) {
+      weightSub = 'Première pesée';
+    }
+
+    // 4. TDEE KPI
+    final tdeeValue = recap.tdeeEndKcal != null
+        ? '${recap.tdeeEndKcal!.round()} kcal'
+        : '—';
+    String tdeeSub = 'En calibration';
+    Color tdeeSubColor = AppColors.textMuted;
+    if (recap.tdeeDeltaKcal != null) {
+      final d = recap.tdeeDeltaKcal!.round();
+      if (d == 0) {
+        tdeeSub = '→ Stable (0 kcal)';
+        tdeeSubColor = AppColors.textSecondary;
+      } else {
+        final sign = d > 0 ? '+' : '';
+        tdeeSub = '${d > 0 ? '↗' : '↘'} $sign$d kcal';
+        tdeeSubColor = d > 0 ? green : orange;
+      }
+    }
+
+    return Container(
+      decoration: AppTheme.matteCardDecoration(),
+      padding: const EdgeInsets.all(14),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppColors.border,
-                borderRadius: BorderRadius.circular(999),
+          Row(
+            children: [
+              const Icon(
+                LucideIcons.barChart3,
+                size: 15,
+                color: AppColors.calories,
               ),
-            ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  'Bilan de la semaine ($firstLetter → $lastLetter)',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+              Text(
+                '${DateFormat('dd/MM').format(recap.periodStart)} – ${DateFormat('dd/MM').format(recap.periodEnd)}',
+                style: AppTheme.numericStyle(
+                  fontSize: 11,
+                  color: AppColors.textMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            p.isEarlyAvailable && !p.isDue
-                ? 'Bilan hebdomadaire (Early)'
-                : 'Bilan hebdomadaire',
-            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+          const SizedBox(height: 12),
+          // 7 daily adherence pills
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: days.map((day) {
+              final Color bgColor;
+              final Color borderColor;
+              final Color textColor;
+              switch (day.status) {
+                case 'on_target':
+                  bgColor = green.withValues(alpha: 0.20);
+                  borderColor = green;
+                  textColor = green;
+                case 'over':
+                case 'under':
+                  bgColor = orange.withValues(alpha: 0.20);
+                  borderColor = orange;
+                  textColor = orange;
+                default:
+                  bgColor = AppColors.surfaceElevated;
+                  borderColor = AppColors.border;
+                  textColor = AppColors.textMuted;
+              }
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                  child: Column(
+                    children: [
+                      Container(
+                        height: 32,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: bgColor,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: borderColor, width: 1.3),
+                        ),
+                        child: Text(
+                          day.dayLetter,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: textColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 8),
           Text(
-            '${DateFormat('dd/MM').format(p.periodStart)} → ${DateFormat('dd/MM').format(p.periodEnd)} · Confiance : ${p.confidence.toUpperCase()}',
+            loggedLabel,
+            textAlign: TextAlign.center,
             style: const TextStyle(
-              fontSize: 12,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
               color: AppColors.textSecondary,
             ),
           ),
-          const SizedBox(height: 16),
-          Container(
-            decoration: AppTheme.matteCardDecoration(),
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              children: [
-                _CompareRow(
-                  label: 'Apport moyen (${p.daysLoggedCount} j)',
-                  value: '${p.avgIntakeKcal.round()} kcal/j',
+          const SizedBox(height: 12),
+          // Compact 2x2 KPI Grid
+          Row(
+            children: [
+              Expanded(
+                child: _RecapKpiTile(
+                  label: 'Calories moy.',
+                  value: calValue,
+                  valueColor: AppColors.textPrimary,
+                  subtitle: calSub,
+                  subtitleColor: calSubColor,
                 ),
-                const SizedBox(height: 8),
-                _CompareRow(
-                  label: 'Variation tendance de poids',
-                  value:
-                      '${weightDelta >= 0 ? '+' : ''}${weightDelta.toStringAsFixed(2)} kg',
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _RecapKpiTile(
+                  label: 'Protéines moy.',
+                  value: protValue,
+                  valueColor: orange,
+                  subtitle: protSub,
+                  subtitleColor: protSubColor,
                 ),
-                const SizedBox(height: 8),
-                _CompareRow(
-                  label: 'TDEE estimé',
-                  value:
-                      '${p.previousTdeeKcal.round()} → ${p.calculatedTdeeKcal.round()} kcal',
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _RecapKpiTile(
+                  label: 'Poids tendance',
+                  value: weightValue,
+                  valueColor: AppColors.textPrimary,
+                  subtitle: weightSub,
+                  subtitleColor: weightSubColor,
                 ),
-                const Divider(height: 20),
-                _CompareRow(
-                  label: 'Cible calorique',
-                  value:
-                      '${prof.currentCalorieTarget.round()} → ${p.newCalorieTarget.round()} kcal',
-                  highlightColor: AppColors.calories,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _RecapKpiTile(
+                  label: 'Dépense (TDEE)',
+                  value: tdeeValue,
+                  valueColor: AppColors.calories,
+                  subtitle: tdeeSub,
+                  subtitleColor: tdeeSubColor,
                 ),
-                const SizedBox(height: 6),
-                _CompareRow(
-                  label: 'Protéines',
-                  value:
-                      '${prof.currentProteinG.round()}g → ${p.newProteinG.round()}g',
-                  highlightColor: AppColors.protein,
-                ),
-                const SizedBox(height: 6),
-                _CompareRow(
-                  label: 'Lipides',
-                  value: '${prof.currentFatG.round()}g → ${p.newFatG.round()}g',
-                  highlightColor: AppColors.fat,
-                ),
-                const SizedBox(height: 6),
-                _CompareRow(
-                  label: 'Glucides',
-                  value:
-                      '${prof.currentCarbsG.round()}g → ${p.newCarbsG.round()}g',
-                  highlightColor: AppColors.carbs,
-                ),
-              ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecapKpiTile extends StatelessWidget {
+  const _RecapKpiTile({
+    required this.label,
+    required this.value,
+    required this.valueColor,
+    required this.subtitle,
+    required this.subtitleColor,
+  });
+
+  final String label;
+  final String value;
+  final Color valueColor;
+  final String subtitle;
+  final Color subtitleColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSecondary,
             ),
           ),
-          const SizedBox(height: 18),
-          ElevatedButton(
-            onPressed: (_submitting || !p.canCheckin) ? null : _accept,
-            child: _submitting
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AppColors.background,
-                    ),
-                  )
-                : const Text('Accepter et appliquer ces macros'),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: AppTheme.numericStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: valueColor,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTheme.numericStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: subtitleColor,
+            ),
           ),
         ],
       ),

@@ -1,12 +1,27 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
+
+/// Merge newly dictated words onto existing text with a single separating space
+/// so previously typed or dictated content is never overwritten.
+String mergeDictatedText(String existingPrefix, String recognizedWords) {
+  final spoken = recognizedWords.trim();
+  if (spoken.isEmpty) return existingPrefix;
+  final prefix = existingPrefix.trimRight();
+  if (prefix.isEmpty) return spoken;
+  return '$prefix $spoken';
+}
 
 const Color kAiAccentIndigo = Color(0xFF818CF8);
 const Color kAiAccentCyan = Color(0xFF38BDF8);
@@ -59,7 +74,8 @@ class MealAiEstimateSheet extends ConsumerStatefulWidget {
       _MealAiEstimateSheetState();
 }
 
-class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet> {
+class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
+    with SingleTickerProviderStateMixin {
   static const List<double> _multipliers = [0.5, 0.75, 1.0, 1.25, 1.5];
 
   final TextEditingController _descriptionCtrl = TextEditingController();
@@ -75,6 +91,13 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet> {
   final FocusNode _proteinFocusNode = FocusNode();
   final FocusNode _fatFocusNode = FocusNode();
   final FocusNode _carbsFocusNode = FocusNode();
+
+  final SpeechToText _speech = SpeechToText();
+  late final AnimationController _micPulseController;
+  bool _speechInitialized = false;
+  bool _isListening = false;
+  String _speechPrefixText = '';
+  String? _preferredLocaleId;
 
   Uint8List? _imageBytes;
   String _imageFilename = 'meal.jpg';
@@ -119,6 +142,10 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet> {
   @override
   void initState() {
     super.initState();
+    _micPulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
     _descriptionCtrl.addListener(_onInputChanged);
     _attachSelectAllOnFocus(_weightFocusNode, _weightCtrl);
     _attachSelectAllOnFocus(_kcalFocusNode, _kcalCtrl);
@@ -130,6 +157,14 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet> {
   @override
   void dispose() {
     _cancelToken?.cancel('dispose');
+    if (_isListening || _speech.isListening) {
+      try {
+        unawaited(_speech.cancel());
+      } catch (_) {
+        // Ignore platform teardown issues.
+      }
+    }
+    _micPulseController.dispose();
     _descriptionCtrl.removeListener(_onInputChanged);
     _descriptionCtrl.dispose();
     _nameCtrl.dispose();
@@ -269,7 +304,151 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet> {
     return detailMessage ?? 'Erreur lors de l’estimation IA.';
   }
 
+  void _showInfoSnackBar(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  Future<String?> _resolveFrenchLocaleId() async {
+    try {
+      final locales = await _speech.locales();
+      for (final loc in locales) {
+        final norm = loc.localeId.replaceAll('-', '_').toLowerCase();
+        if (norm == 'fr_fr') return loc.localeId;
+      }
+      for (final loc in locales) {
+        final norm = loc.localeId.replaceAll('-', '_').toLowerCase();
+        if (norm == 'fr' || norm.startsWith('fr_')) return loc.localeId;
+      }
+      final sys = await _speech.systemLocale();
+      return sys?.localeId;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _finishListeningUi() {
+    _micPulseController.stop();
+    _micPulseController.value = 0.0;
+    if (mounted && _isListening) {
+      setState(() => _isListening = false);
+    }
+  }
+
+  void _onSpeechStatus(String status) {
+    if (status == 'done' || status == 'notListening') {
+      _finishListeningUi();
+    }
+  }
+
+  void _onSpeechError(SpeechRecognitionError error) {
+    _finishListeningUi();
+    if (!mounted) return;
+    final msg = error.errorMsg.toLowerCase();
+    if (msg.contains('permission') ||
+        msg.contains('not-allowed') ||
+        msg.contains('service-not-allowed')) {
+      _showInfoSnackBar(
+        'Permission micro refusée. Autorisez le microphone pour utiliser la dictée vocale.',
+      );
+    } else if (msg.contains('no_match') ||
+        msg.contains('no-speech') ||
+        msg.contains('speech_timeout')) {
+      // Quiet timeout: stop cleanly without alarming error banner.
+    } else if (error.permanent) {
+      _showInfoSnackBar(
+        'Dictée vocale indisponible sur cet appareil pour le moment.',
+      );
+    }
+  }
+
+  void _onSpeechResult(SpeechRecognitionResult result) {
+    if (!mounted) return;
+    final merged = mergeDictatedText(_speechPrefixText, result.recognizedWords);
+    _descriptionCtrl.value = TextEditingValue(
+      text: merged,
+      selection: TextSelection.collapsed(offset: merged.length),
+    );
+    if (result.finalResult) {
+      _finishListeningUi();
+    }
+  }
+
+  Future<void> _stopListening() async {
+    _finishListeningUi();
+    try {
+      if (_speech.isListening) {
+        await _speech.stop();
+      }
+    } catch (_) {
+      // Ignore stop issues on unsupported platforms.
+    }
+  }
+
+  Future<void> _toggleVoiceDictation() async {
+    if (_isEstimating) return;
+    if (_isListening) {
+      HapticFeedback.selectionClick();
+      await _stopListening();
+      return;
+    }
+
+    try {
+      if (!_speechInitialized) {
+        final available = await _speech.initialize(
+          onStatus: _onSpeechStatus,
+          onError: _onSpeechError,
+        );
+        if (!mounted) return;
+        if (!available) {
+          _showInfoSnackBar(
+            'Dictée vocale indisponible ou permission micro refusée.',
+          );
+          return;
+        }
+        _speechInitialized = true;
+        _preferredLocaleId = await _resolveFrenchLocaleId();
+      }
+
+      if (!mounted) return;
+      _speechPrefixText = _descriptionCtrl.text;
+      HapticFeedback.lightImpact();
+      setState(() {
+        _isListening = true;
+        _errorMessage = null;
+      });
+      _micPulseController.repeat(reverse: true);
+
+      await _speech.listen(
+        onResult: _onSpeechResult,
+        listenOptions: SpeechListenOptions(
+          listenMode: ListenMode.dictation,
+          partialResults: true,
+          cancelOnError: true,
+          localeId: _preferredLocaleId,
+          listenFor: const Duration(seconds: 60),
+          pauseFor: const Duration(seconds: 4),
+        ),
+      );
+    } catch (_) {
+      _finishListeningUi();
+      _showInfoSnackBar(
+        'Dictée vocale indisponible sur cet appareil ou navigateur.',
+      );
+    }
+  }
+
   Future<void> _runEstimation() async {
+    if (_isListening) {
+      await _stopListening();
+      if (!mounted) return;
+    }
     if (!_canSubmitEstimate) return;
     FocusScope.of(context).unfocus();
     final cancelToken = CancelToken();
@@ -537,6 +716,7 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet> {
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
                       _cancelToken?.cancel('closed');
+                      unawaited(_stopListening());
                       Navigator.of(context).pop();
                     },
                     icon: const Icon(
@@ -557,44 +737,181 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet> {
   }
 
   Widget _buildStepOne() {
+    const micActiveRed = Color(0xFFF43F5E);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          controller: _descriptionCtrl,
-          enabled: !_isEstimating,
-          minLines: 2,
-          maxLines: 4,
-          textCapitalization: TextCapitalization.sentences,
-          style: const TextStyle(fontSize: 14),
-          decoration: InputDecoration(
-            hintText:
-                'Ex. : 2 tranches de brioche sucrée (~70 g), ou précisez ce qui est sur la photo...',
-            hintStyle: const TextStyle(
-              color: AppColors.textMuted,
-              fontSize: 13,
-            ),
-            filled: true,
-            fillColor: AppColors.surfaceElevated,
-            contentPadding: const EdgeInsets.all(14),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: AppColors.border),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: AppColors.border),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(
-                color: kAiAccentIndigo.withValues(alpha: 0.85),
-                width: 1.5,
+        Stack(
+          children: [
+            TextField(
+              controller: _descriptionCtrl,
+              enabled: !_isEstimating,
+              minLines: 2,
+              maxLines: 4,
+              textCapitalization: TextCapitalization.sentences,
+              style: const TextStyle(fontSize: 14),
+              decoration: InputDecoration(
+                hintText:
+                    'Ex. : 2 tranches de brioche sucrée (~70 g), ou dictez / photographiez votre repas...',
+                hintStyle: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 13,
+                ),
+                filled: true,
+                fillColor: AppColors.surfaceElevated,
+                contentPadding: const EdgeInsets.fromLTRB(14, 14, 56, 14),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(
+                    color: _isListening ? micActiveRed : AppColors.border,
+                  ),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(
+                    color: _isListening
+                        ? micActiveRed.withValues(alpha: 0.85)
+                        : AppColors.border,
+                    width: _isListening ? 1.5 : 1.0,
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(
+                    color: _isListening
+                        ? micActiveRed
+                        : kAiAccentIndigo.withValues(alpha: 0.85),
+                    width: 1.5,
+                  ),
+                ),
               ),
             ),
-          ),
+            Positioned(
+              right: 8,
+              bottom: 8,
+              child: AnimatedBuilder(
+                animation: _micPulseController,
+                builder: (context, child) {
+                  final pulse = _isListening ? _micPulseController.value : 0.0;
+                  return Tooltip(
+                    message: _isListening
+                        ? 'Arrêter la dictée vocale'
+                        : 'Dicter au micro',
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: _isEstimating ? null : _toggleVoiceDictation,
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: _isListening
+                                ? const LinearGradient(
+                                    colors: [micActiveRed, kAiAccentIndigo],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  )
+                                : null,
+                            color: _isListening ? null : AppColors.surface,
+                            border: Border.all(
+                              color: _isListening
+                                  ? Colors.white.withValues(alpha: 0.35)
+                                  : AppColors.border,
+                            ),
+                            boxShadow: _isListening
+                                ? [
+                                    BoxShadow(
+                                      color: micActiveRed.withValues(
+                                        alpha: 0.25 + 0.35 * pulse,
+                                      ),
+                                      blurRadius: 8 + 8 * pulse,
+                                      spreadRadius: 1 + 2 * pulse,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Icon(
+                            _isListening
+                                ? Icons.stop_rounded
+                                : Icons.mic_rounded,
+                            size: 20,
+                            color: _isListening
+                                ? Colors.white
+                                : (_isEstimating
+                                    ? AppColors.textMuted
+                                    : kAiAccentIndigo),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
         ),
+        if (_isListening) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  micActiveRed.withValues(alpha: 0.14),
+                  kAiAccentIndigo.withValues(alpha: 0.12),
+                ],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+              ),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: micActiveRed.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              children: [
+                AnimatedBuilder(
+                  animation: _micPulseController,
+                  builder: (_, __) => Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: micActiveRed.withValues(
+                        alpha: 0.45 + 0.55 * _micPulseController.value,
+                      ),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Écoute en cours...',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                GestureDetector(
+                  onTap: _stopListening,
+                  child: const Text(
+                    'Arrêter',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: micActiveRed,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         // Camera + Gallery capture row
         Row(

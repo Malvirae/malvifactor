@@ -199,6 +199,97 @@ class WeightEntryModel {
   }
 }
 
+class WeeklyRecapDayModel {
+  const WeeklyRecapDayModel({
+    required this.date,
+    required this.dayLetter,
+    required this.kcal,
+    this.targetKcal,
+    required this.status,
+  });
+
+  final DateTime date;
+  final String dayLetter;
+  final double kcal;
+  final double? targetKcal;
+  final String status; // 'on_target' | 'over' | 'under' | 'missing'
+
+  factory WeeklyRecapDayModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyRecapDayModel(
+      date: DateTime.parse(json['date'] as String),
+      dayLetter: json['day_letter'] as String,
+      kcal: (json['kcal'] as num).toDouble(),
+      targetKcal: (json['target_kcal'] as num?)?.toDouble(),
+      status: json['status'] as String,
+    );
+  }
+}
+
+class WeeklyRecapModel {
+  const WeeklyRecapModel({
+    required this.periodStart,
+    required this.periodEnd,
+    required this.loggedDays,
+    required this.daysOnTarget,
+    this.avgKcal,
+    this.avgProteinG,
+    this.avgFatG,
+    this.avgCarbsG,
+    this.targetKcal,
+    this.targetProteinG,
+    this.trendWeightStartKg,
+    this.trendWeightEndKg,
+    this.trendWeightDeltaKg,
+    this.tdeeStartKcal,
+    this.tdeeEndKcal,
+    this.tdeeDeltaKcal,
+    required this.dailyStatus,
+  });
+
+  final DateTime periodStart;
+  final DateTime periodEnd;
+  final int loggedDays;
+  final int daysOnTarget;
+  final double? avgKcal;
+  final double? avgProteinG;
+  final double? avgFatG;
+  final double? avgCarbsG;
+  final double? targetKcal;
+  final double? targetProteinG;
+  final double? trendWeightStartKg;
+  final double? trendWeightEndKg;
+  final double? trendWeightDeltaKg;
+  final double? tdeeStartKcal;
+  final double? tdeeEndKcal;
+  final double? tdeeDeltaKcal;
+  final List<WeeklyRecapDayModel> dailyStatus;
+
+  factory WeeklyRecapModel.fromJson(Map<String, dynamic> json) {
+    final rawDays = (json['daily_status'] as List<dynamic>? ?? const []);
+    return WeeklyRecapModel(
+      periodStart: DateTime.parse(json['period_start'] as String),
+      periodEnd: DateTime.parse(json['period_end'] as String),
+      loggedDays: (json['logged_days'] as num).toInt(),
+      daysOnTarget: (json['days_on_target'] as num).toInt(),
+      avgKcal: (json['avg_kcal'] as num?)?.toDouble(),
+      avgProteinG: (json['avg_protein_g'] as num?)?.toDouble(),
+      avgFatG: (json['avg_fat_g'] as num?)?.toDouble(),
+      avgCarbsG: (json['avg_carbs_g'] as num?)?.toDouble(),
+      targetKcal: (json['target_kcal'] as num?)?.toDouble(),
+      targetProteinG: (json['target_protein_g'] as num?)?.toDouble(),
+      trendWeightStartKg: (json['trend_weight_start_kg'] as num?)?.toDouble(),
+      trendWeightEndKg: (json['trend_weight_end_kg'] as num?)?.toDouble(),
+      trendWeightDeltaKg: (json['trend_weight_delta_kg'] as num?)?.toDouble(),
+      tdeeStartKcal: (json['tdee_start_kcal'] as num?)?.toDouble(),
+      tdeeEndKcal: (json['tdee_end_kcal'] as num?)?.toDouble(),
+      tdeeDeltaKcal: (json['tdee_delta_kcal'] as num?)?.toDouble(),
+      dailyStatus: rawDays
+          .map((e) => WeeklyRecapDayModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
 class CheckinPreviewModel {
   const CheckinPreviewModel({
     required this.checkinDate,
@@ -223,6 +314,7 @@ class CheckinPreviewModel {
     required this.isDue,
     this.isEarlyAvailable = false,
     bool? canCheckin,
+    this.weeklyRecap,
   }) : canCheckin = canCheckin ?? (isDue || isEarlyAvailable);
 
   final DateTime checkinDate;
@@ -247,6 +339,7 @@ class CheckinPreviewModel {
   final bool isDue;
   final bool isEarlyAvailable;
   final bool canCheckin;
+  final WeeklyRecapModel? weeklyRecap;
 
   static String _statusFromConfidence(String confidence) {
     switch (confidence) {
@@ -262,6 +355,7 @@ class CheckinPreviewModel {
   factory CheckinPreviewModel.fromJson(Map<String, dynamic> json) {
     final confidence = json['confidence'] as String;
     final rawStatus = json['algorithm_status'] as String?;
+    final rawRecap = json['weekly_recap'];
     return CheckinPreviewModel(
       checkinDate: DateTime.parse(json['checkin_date'] as String),
       periodStart: DateTime.parse(json['period_start'] as String),
@@ -287,6 +381,9 @@ class CheckinPreviewModel {
       isDue: json['is_due'] as bool,
       isEarlyAvailable: (json['is_early_available'] as bool?) ?? false,
       canCheckin: json['can_checkin'] as bool?,
+      weeklyRecap: rawRecap is Map<String, dynamic>
+          ? WeeklyRecapModel.fromJson(rawRecap)
+          : null,
     );
   }
 }

@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/router/app_router.dart';
 import 'package:malvifactor/core/services/ota_update_service.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
+import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/food_logger/presentation/food_logger_sheet.dart';
 import 'package:malvifactor/features/journal/presentation/journal_screen.dart';
@@ -27,6 +29,7 @@ class MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<MainShell> {
   bool _otaChecked = false;
+  bool _retryingConnection = false;
 
   @override
   void initState() {
@@ -38,6 +41,18 @@ class _MainShellState extends ConsumerState<MainShell> {
           OtaUpdateService.checkAndPrompt(context);
         }
       });
+    }
+  }
+
+  Future<void> _handleRetryConnection() async {
+    if (_retryingConnection) return;
+    setState(() => _retryingConnection = true);
+    try {
+      await ref.read(authProvider.notifier).retryConnection();
+    } finally {
+      if (mounted) {
+        setState(() => _retryingConnection = false);
+      }
     }
   }
 
@@ -69,9 +84,31 @@ class _MainShellState extends ConsumerState<MainShell> {
     final currentIndex = widget.navigationShell.currentIndex;
     final activeJournalDate = ref.watch(journalDateProvider);
     final showStrategyBadge = ref.watch(strategyCheckinBadgeProvider);
+    final isOffline = ref.watch(isOfflineProvider);
+
+    ref.listen<bool>(isOfflineProvider, (previous, next) {
+      if (previous == true && next == false && !_retryingConnection) {
+        ref.read(authProvider.notifier).refreshActiveDataProviders();
+      }
+    });
 
     return Scaffold(
-      body: widget.navigationShell,
+      body: Column(
+        children: [
+          if (isOffline)
+            _OfflineStatusBanner(
+              isRetrying: _retryingConnection,
+              onRetry: _handleRetryConnection,
+            ),
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: isOffline,
+              child: widget.navigationShell,
+            ),
+          ),
+        ],
+      ),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           color: AppColors.surface,
@@ -267,6 +304,99 @@ class _NavItem extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OfflineStatusBanner extends StatelessWidget {
+  const _OfflineStatusBanner({
+    required this.isRetrying,
+    required this.onRetry,
+  });
+
+  final bool isRetrying;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    const amber = Color(0xFFF59E0B);
+    return Material(
+      color: const Color(0xFF1F1912),
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: amber.withValues(alpha: 0.40),
+              width: 1,
+            ),
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Row(
+              children: [
+                const Icon(
+                  LucideIcons.wifiOff,
+                  size: 15,
+                  color: amber,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Mode hors-ligne — impossible de joindre le serveur',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFFDE68A),
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: isRetrying ? null : onRetry,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: amber.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: amber.withValues(alpha: 0.55),
+                      ),
+                    ),
+                    child: isRetrying
+                        ? const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              color: amber,
+                            ),
+                          )
+                        : const Text(
+                            'Réessayer',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFFFCD34D),
+                            ),
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

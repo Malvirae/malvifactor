@@ -1,15 +1,23 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
+import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/journal/providers/journal_providers.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
 import 'package:malvifactor/features/strategy/presentation/strategy_screen.dart';
 
 class ProfileNotifier extends StateNotifier<AsyncValue<UserProfileModel>> {
-  ProfileNotifier(this._ref, this._repo) : super(const AsyncValue.loading()) {
-    load();
+  ProfileNotifier(
+    this._ref,
+    this._repo, {
+    bool autoLoad = true,
+  }) : super(const AsyncValue.loading()) {
+    if (autoLoad) {
+      load();
+    }
   }
 
   final Ref _ref;
@@ -23,6 +31,17 @@ class ProfileNotifier extends StateNotifier<AsyncValue<UserProfileModel>> {
       final profile = await _repo.fetchProfile();
       state = AsyncValue.data(profile);
     } catch (e, st) {
+      if (state.hasValue) {
+        // Keep last known profile intact during transient/silent errors.
+        return;
+      }
+      if (!shouldForceLogoutOnError(e)) {
+        final cached = await _repo.readCachedProfile();
+        if (cached != null) {
+          state = AsyncValue.data(cached);
+          return;
+        }
+      }
       if (!silent || !state.hasValue) {
         state = AsyncValue.error(e, st);
       }
@@ -83,5 +102,8 @@ class ProfileNotifier extends StateNotifier<AsyncValue<UserProfileModel>> {
 final profileProvider =
     StateNotifierProvider<ProfileNotifier, AsyncValue<UserProfileModel>>((ref) {
   final repo = ref.watch(profileRepositoryProvider);
-  return ProfileNotifier(ref, repo);
+  final isAuthenticated = ref.watch(
+    authProvider.select((s) => s.status == AuthStatus.authenticated),
+  );
+  return ProfileNotifier(ref, repo, autoLoad: isAuthenticated);
 });

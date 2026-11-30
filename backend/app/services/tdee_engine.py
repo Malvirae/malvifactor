@@ -36,11 +36,14 @@ from app.services.tdee_math import (
     AlgorithmStatus,
     DailyTdeeSeriesResult,
     MacroTargets,
+    WeeklyRecapDayResult,
+    WeeklyRecapResult,
     clamp_checkin_target_kcal,
     compute_checkin_availability,
     compute_ewma_daily_trends,
     compute_macro_targets_pure,
     compute_maintain_effective_rate,
+    compute_weekly_recap_pure,
     interpolate_trend,
     interpolate_trend_strict,
     normalize_target_rate,
@@ -89,6 +92,8 @@ __all__ = [
     "MIN_VALID_INTAKE_RATIO",
     "MacroTargets",
     "PROTEIN_FACTORS",
+    "WeeklyRecapDayResult",
+    "WeeklyRecapResult",
     "calculate_macro_targets",
     "clamp_checkin_target_kcal",
     "compute_adaptive_checkin",
@@ -96,6 +101,8 @@ __all__ = [
     "compute_daily_tdee_series",
     "compute_ewma_daily_trends",
     "compute_maintain_effective_rate",
+    "compute_weekly_recap",
+    "compute_weekly_recap_pure",
     "get_target_history_rows",
     "get_targets_for_date",
     "interpolate_trend",
@@ -306,6 +313,7 @@ class CheckinComputation:
     is_due: bool
     is_early_available: bool
     can_checkin: bool
+    weekly_recap: WeeklyRecapResult | None = None
 
 
 async def recalculate_weight_trends(
@@ -446,6 +454,79 @@ async def refresh_profile_daily_tdee(
     return series.latest_tdee_kcal
 
 
+async def compute_weekly_recap(
+    db: AsyncSession,
+    profile: UserProfile,
+    *,
+    checkin_date: date,
+    series: DailyTdeeSeriesResult,
+) -> WeeklyRecapResult:
+    """Compute the 7-day completed weekly recap preceding checkin_date in Europe/Paris."""
+    period_end = checkin_date - timedelta(days=1)
+    period_start = period_end - timedelta(days=6)
+
+    macros_res = await db.execute(
+        select(
+            FoodLog.logged_date,
+            func.sum(FoodLog.kcal).label("total_kcal"),
+            func.sum(FoodLog.protein_g).label("total_protein"),
+            func.sum(FoodLog.fat_g).label("total_fat"),
+            func.sum(FoodLog.carbs_g).label("total_carbs"),
+        )
+        .where(
+            FoodLog.user_id == profile.user_id,
+            FoodLog.logged_date >= period_start,
+            FoodLog.logged_date <= period_end,
+        )
+        .group_by(FoodLog.logged_date)
+    )
+    daily_macros: dict[date, tuple[float, float, float, float]] = {
+        row.logged_date: (
+            float(row.total_kcal or 0.0),
+            float(row.total_protein or 0.0),
+            float(row.total_fat or 0.0),
+            float(row.total_carbs or 0.0),
+        )
+        for row in macros_res.all()
+    }
+
+    history_rows = await get_target_history_rows(db, profile.user_id, period_end)
+    if not history_rows:
+        history_rows = await get_target_history_rows(db, profile.user_id)
+    target_history_tuples = [
+        (row.effective_from, float(row.target_kcal), float(row.target_protein_g))
+        for row in history_rows
+    ]
+
+    ref_end_dt = local_day_end(checkin_date)
+    weights_res = await db.execute(
+        select(WeightLog)
+        .where(
+            WeightLog.user_id == profile.user_id,
+            WeightLog.measured_at <= ref_end_dt,
+        )
+        .order_by(WeightLog.measured_at.asc())
+    )
+    weight_by_date: dict[date, float] = {}
+    for w in weights_res.scalars().all():
+        weight_by_date[to_local_date(w.measured_at)] = (
+            float(w.trend_weight_kg)
+            if w.trend_weight_kg is not None
+            else float(w.weight_kg)
+        )
+
+    return compute_weekly_recap_pure(
+        checkin_date=checkin_date,
+        daily_macros=daily_macros,
+        target_history=target_history_tuples,
+        fallback_target_kcal=float(profile.current_calorie_target),
+        fallback_target_protein_g=float(profile.current_protein_g),
+        weight_by_date=weight_by_date,
+        daily_tdee=series.daily_tdee,
+        earliest_history_day=series.earliest_history_day,
+    )
+
+
 async def compute_adaptive_checkin(
     db: AsyncSession,
     profile: UserProfile,
@@ -457,12 +538,21 @@ async def compute_adaptive_checkin(
     ref_date = min(reference_date, today) if reference_date is not None else today
     period_end = ref_date - timedelta(days=1)
     period_start = period_end - timedelta(days=window_days - 1)
+    weekly_recap_start = period_end - timedelta(days=6)
 
     series = await compute_daily_tdee_series(
         db,
         profile,
+        start_date=weekly_recap_start,
         end_date=ref_date,
         window_days=window_days,
+    )
+
+    weekly_recap = await compute_weekly_recap(
+        db,
+        profile,
+        checkin_date=ref_date,
+        series=series,
     )
 
     last_checkin_res = await db.execute(
@@ -543,4 +633,5 @@ async def compute_adaptive_checkin(
         is_due=is_due,
         is_early_available=is_early_available,
         can_checkin=can_checkin,
+        weekly_recap=weekly_recap,
     )

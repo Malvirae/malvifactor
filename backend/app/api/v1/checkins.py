@@ -20,6 +20,8 @@ from app.schemas.checkins import (
     AnalyticsResponse,
     CheckinPreviewResponse,
     WeeklyCheckinResponse,
+    WeeklyRecapDay,
+    WeeklyRecapResponse,
 )
 from app.services.tdee_engine import (
     compute_adaptive_checkin,
@@ -50,6 +52,38 @@ async def preview_checkin(
         profile.current_tdee_kcal = comp.calculated_tdee_kcal
         await db.commit()
 
+    weekly_recap_payload: WeeklyRecapResponse | None = None
+    if comp.weekly_recap is not None:
+        recap = comp.weekly_recap
+        weekly_recap_payload = WeeklyRecapResponse(
+            period_start=recap.period_start,
+            period_end=recap.period_end,
+            logged_days=recap.logged_days,
+            days_on_target=recap.days_on_target,
+            avg_kcal=recap.avg_kcal,
+            avg_protein_g=recap.avg_protein_g,
+            avg_fat_g=recap.avg_fat_g,
+            avg_carbs_g=recap.avg_carbs_g,
+            target_kcal=recap.target_kcal,
+            target_protein_g=recap.target_protein_g,
+            trend_weight_start_kg=recap.trend_weight_start_kg,
+            trend_weight_end_kg=recap.trend_weight_end_kg,
+            trend_weight_delta_kg=recap.trend_weight_delta_kg,
+            tdee_start_kcal=recap.tdee_start_kcal,
+            tdee_end_kcal=recap.tdee_end_kcal,
+            tdee_delta_kcal=recap.tdee_delta_kcal,
+            daily_status=[
+                WeeklyRecapDay(
+                    date=day.date,
+                    day_letter=day.day_letter,
+                    kcal=day.kcal,
+                    target_kcal=day.target_kcal,
+                    status=day.status,
+                )
+                for day in recap.daily_status
+            ],
+        )
+
     return CheckinPreviewResponse(
         checkin_date=comp.checkin_date,
         period_start=comp.period_start,
@@ -73,6 +107,7 @@ async def preview_checkin(
         is_due=comp.is_due,
         is_early_available=comp.is_early_available,
         can_checkin=comp.can_checkin,
+        weekly_recap=weekly_recap_payload,
     )
 
 
