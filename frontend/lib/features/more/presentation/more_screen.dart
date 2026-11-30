@@ -95,7 +95,7 @@ class MoreScreen extends ConsumerWidget {
       body: FutureBuilder<String>(
         future: OtaUpdateService.getCurrentVersion(),
         builder: (context, versionSnap) {
-          final version = versionSnap.data ?? '1.11.1';
+          final version = versionSnap.data ?? '1.11.2';
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
+import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
 
 void main() {
   group('WeeklyRecapModel & CoachNarrativeModel parsing', () {
@@ -182,6 +183,79 @@ void main() {
         ),
       );
       expect(result, equals(330.0));
+    });
+  });
+
+  group('FoodSearchResultRow quick-add badge clipping & morph', () {
+    testWidgets(
+        'renders basket badge unclipped inside Stack(clipBehavior: Clip.none) and hides during checkmark morph',
+        (tester) async {
+      var count = 2;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => Material(
+                child: FoodSearchResultRow(
+                  name: 'Skyr nature',
+                  brand: null,
+                  source: 'custom',
+                  quantityG: 150,
+                  kcal: 95,
+                  proteinG: 15,
+                  fatG: 0.3,
+                  carbsG: 6,
+                  basketCount: count,
+                  onTapRow: () {},
+                  onQuickAdd: () => setState(() => count++),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final badgeText = find.text('2');
+      expect(badgeText, findsOneWidget);
+
+      // Ensure no ClipRRect or ClipOval sits between the badge and FoodSearchResultRow.
+      final clippingRRect = find.descendant(
+        of: find.byType(FoodSearchResultRow),
+        matching: find.ancestor(
+          of: badgeText,
+          matching: find.byType(ClipRRect),
+        ),
+      );
+      final clippingOval = find.descendant(
+        of: find.byType(FoodSearchResultRow),
+        matching: find.ancestor(
+          of: badgeText,
+          matching: find.byType(ClipOval),
+        ),
+      );
+      expect(clippingRRect, findsNothing);
+      expect(clippingOval, findsNothing);
+
+      final stackFinder = find.ancestor(
+        of: badgeText,
+        matching: find.byWidgetPredicate(
+          (w) => w is Stack && w.clipBehavior == Clip.none,
+        ),
+      );
+      expect(stackFinder, findsOneWidget);
+
+      // Tap quick-add: checkmark appears and badge hides during the 500ms morph.
+      await tester.tap(find.byType(PressableScale));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      expect(find.text('3'), findsNothing);
+
+      // After 500ms + switch transition, badge returns cleanly with updated count '3'.
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      expect(find.text('3'), findsOneWidget);
     });
   });
 }

@@ -160,7 +160,7 @@ class FoodSearchResultRow extends StatelessWidget {
     return InkWell(
       onTap: onTapRow,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
         child: Row(
           children: [
             FoodCategoryAvatar(
@@ -353,73 +353,44 @@ class _QuickAddMorphButtonState extends State<_QuickAddMorphButton>
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final activeGreen = _justAdded;
     final inBasket = widget.basketCount > 0;
+    final showBadge = inBasket && !activeGreen;
 
-    return PressableScale(
-      onTap: _handleTap,
-      scale: 0.90,
-      haptic: false,
-      borderRadius: BorderRadius.circular(999),
-      child: ScaleTransition(
-        scale:
-            disableAnimations ? const AlwaysStoppedAnimation(1.0) : _popScale,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            AnimatedContainer(
-              duration: disableAnimations
-                  ? Duration.zero
-                  : const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: activeGreen
-                    ? AppColors.carbs.withValues(alpha: 0.22)
-                    : (inBasket
-                        ? AppColors.calories.withValues(alpha: 0.16)
-                        : AppColors.surfaceElevated),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: activeGreen
-                      ? AppColors.carbs
-                      : (inBasket
-                          ? AppColors.calories.withValues(alpha: 0.75)
-                          : Colors.white.withValues(alpha: 0.10)),
-                  width: 1.2,
-                ),
-              ),
-              child: AnimatedSwitcher(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 4, 4, 4),
+      child: PressableScale(
+        onTap: _handleTap,
+        scale: 0.90,
+        haptic: false,
+        child: ScaleTransition(
+          scale: disableAnimations
+              ? const AlwaysStoppedAnimation(1.0)
+              : _popScale,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              AnimatedContainer(
                 duration: disableAnimations
                     ? Duration.zero
                     : const Duration(milliseconds: 180),
-                transitionBuilder: (child, anim) => ScaleTransition(
-                  scale: CurvedAnimation(
-                    parent: anim,
-                    curve: Curves.easeOutBack,
+                curve: Curves.easeOutCubic,
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: activeGreen
+                      ? AppColors.carbs.withValues(alpha: 0.22)
+                      : (inBasket
+                          ? AppColors.calories.withValues(alpha: 0.16)
+                          : AppColors.surfaceElevated),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: activeGreen
+                        ? AppColors.carbs
+                        : (inBasket
+                            ? AppColors.calories.withValues(alpha: 0.75)
+                            : Colors.white.withValues(alpha: 0.10)),
+                    width: 1.2,
                   ),
-                  child: FadeTransition(opacity: anim, child: child),
                 ),
-                child: activeGreen
-                    ? const Icon(
-                        Icons.check_rounded,
-                        key: ValueKey<String>('check'),
-                        size: 17,
-                        color: AppColors.carbs,
-                      )
-                    : Icon(
-                        LucideIcons.plus,
-                        key: const ValueKey<String>('plus'),
-                        size: 16,
-                        color: inBasket
-                            ? AppColors.calories
-                            : AppColors.textPrimary,
-                      ),
-              ),
-            ),
-            if (inBasket && !activeGreen)
-              Positioned(
-                right: -4,
-                top: -4,
                 child: AnimatedSwitcher(
                   duration: disableAnimations
                       ? Duration.zero
@@ -429,30 +400,79 @@ class _QuickAddMorphButtonState extends State<_QuickAddMorphButton>
                       parent: anim,
                       curve: Curves.easeOutBack,
                     ),
-                    child: child,
+                    child: FadeTransition(opacity: anim, child: child),
                   ),
-                  child: Container(
-                    key: ValueKey<int>(widget.basketCount),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4.5,
-                      vertical: 1,
-                    ),
-                    decoration: const BoxDecoration(
-                      color: AppColors.carbs,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Text(
-                      '${widget.basketCount}',
-                      style: AppTheme.numericStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.background,
+                  child: activeGreen
+                      ? const Icon(
+                          Icons.check_rounded,
+                          key: ValueKey<String>('check'),
+                          size: 17,
+                          color: AppColors.carbs,
+                        )
+                      : Icon(
+                          LucideIcons.plus,
+                          key: const ValueKey<String>('plus'),
+                          size: 16,
+                          color: inBasket
+                              ? AppColors.calories
+                              : AppColors.textPrimary,
+                        ),
+                ),
+              ),
+              Positioned(
+                top: -4,
+                right: -4,
+                child: IgnorePointer(
+                  child: AnimatedSwitcher(
+                    duration: disableAnimations
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    switchInCurve: Curves.easeOutBack,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, anim) => ScaleTransition(
+                      scale: anim,
+                      child: FadeTransition(
+                        opacity: anim,
+                        child: child,
                       ),
                     ),
+                    child: showBadge
+                        ? Container(
+                            key: ValueKey<int>(widget.basketCount),
+                            constraints: const BoxConstraints(
+                              minWidth: 18,
+                              minHeight: 18,
+                            ),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: widget.basketCount >= 10 ? 5 : 4,
+                            ),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF4ADE80),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: AppColors.surface,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: Text(
+                              '${widget.basketCount}',
+                              textAlign: TextAlign.center,
+                              style: AppTheme.numericStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFF0B0D13),
+                              ).copyWith(height: 1.0),
+                            ),
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey<String>('hidden'),
+                          ),
                   ),
                 ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );
