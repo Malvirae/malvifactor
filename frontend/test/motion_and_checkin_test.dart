@@ -1,0 +1,90 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
+import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
+
+void main() {
+  group('WeeklyRecapModel & CoachNarrativeModel parsing', () {
+    test('parses coach_narrative with highlights cleanly', () {
+      final recap = WeeklyRecapModel.fromJson({
+        'period_start': '2026-11-23',
+        'period_end': '2026-11-29',
+        'logged_days': 6,
+        'days_on_target': 5,
+        'avg_kcal': 2140.0,
+        'avg_protein_g': 146.0,
+        'avg_fat_g': 68.0,
+        'avg_carbs_g': 225.0,
+        'target_kcal': 2150.0,
+        'target_protein_g': 150.0,
+        'trend_weight_start_kg': 72.18,
+        'trend_weight_end_kg': 72.10,
+        'trend_weight_delta_kg': -0.08,
+        'tdee_start_kcal': 2150.0,
+        'tdee_end_kcal': 2165.0,
+        'tdee_delta_kcal': 15.0,
+        'daily_status': [
+          {
+            'date': '2026-11-23',
+            'day_letter': 'L',
+            'kcal': 2120.0,
+            'target_kcal': 2150.0,
+            'status': 'on_target',
+          },
+        ],
+        'coach_narrative': {
+          'headline': 'Belle semaine bien carrée !',
+          'summary': 'Tu as suivi 6 jours sur 7.',
+          'tdee_explanation': 'Ta dépense estimée prend +15 kcal cette semaine.',
+          'highlights': [
+            {'emoji': '🔥', 'text': 'Régularité au top : 6/7 jours suivis'},
+            {'emoji': '🥩', 'text': 'Objectif protéines largement tenu (146 g/j)'},
+          ],
+        },
+      });
+
+      expect(recap.coachNarrative, isNotNull);
+      expect(recap.coachNarrative!.headline, equals('Belle semaine bien carrée !'));
+      expect(recap.coachNarrative!.highlights.length, equals(2));
+      expect(recap.coachNarrative!.highlights.first.emoji, equals('🔥'));
+    });
+  });
+
+  group('Motion widgets respect disableAnimations', () {
+    testWidgets('AnimatedNumberText, FadeSlideIn, ShimmerBox, PressableScale render cleanly with reduced motion',
+        (tester) async {
+      var tapped = false;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  FadeSlideIn(
+                    delayMs: 120,
+                    child: AnimatedNumberText(
+                      begin: 2000,
+                      value: 2150,
+                      formatter: (v) => '${v.round()} kcal',
+                    ),
+                  ),
+                  const ShimmerBox(width: 120, height: 24),
+                  PressableScale(
+                    onTap: () => tapped = true,
+                    child: const Text('Tap me'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('2150 kcal'), findsOneWidget);
+      await tester.tap(find.text('Tap me'));
+      expect(tapped, isTrue);
+    });
+  });
+}

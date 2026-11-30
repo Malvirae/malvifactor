@@ -225,6 +225,52 @@ class WeeklyRecapDayModel {
   }
 }
 
+class CoachHighlightModel {
+  const CoachHighlightModel({
+    required this.emoji,
+    required this.text,
+  });
+
+  final String emoji;
+  final String text;
+
+  factory CoachHighlightModel.fromJson(Map<String, dynamic> json) {
+    return CoachHighlightModel(
+      emoji: (json['emoji'] as String?) ?? '✨',
+      text: (json['text'] as String?) ?? '',
+    );
+  }
+}
+
+class CoachNarrativeModel {
+  const CoachNarrativeModel({
+    required this.headline,
+    required this.summary,
+    required this.tdeeExplanation,
+    required this.highlights,
+  });
+
+  final String headline;
+  final String summary;
+  final String tdeeExplanation;
+  final List<CoachHighlightModel> highlights;
+
+  factory CoachNarrativeModel.fromJson(Map<String, dynamic> json) {
+    final rawHighlights = (json['highlights'] as List<dynamic>? ?? const []);
+    return CoachNarrativeModel(
+      headline: (json['headline'] as String?) ?? '',
+      summary: (json['summary'] as String?) ?? '',
+      tdeeExplanation: (json['tdee_explanation'] as String?) ?? '',
+      highlights: rawHighlights
+          .map(
+            (e) => CoachHighlightModel.fromJson(e as Map<String, dynamic>),
+          )
+          .where((h) => h.text.trim().isNotEmpty)
+          .toList(),
+    );
+  }
+}
+
 class WeeklyRecapModel {
   const WeeklyRecapModel({
     required this.periodStart,
@@ -244,6 +290,7 @@ class WeeklyRecapModel {
     this.tdeeEndKcal,
     this.tdeeDeltaKcal,
     required this.dailyStatus,
+    this.coachNarrative,
   });
 
   final DateTime periodStart;
@@ -263,9 +310,11 @@ class WeeklyRecapModel {
   final double? tdeeEndKcal;
   final double? tdeeDeltaKcal;
   final List<WeeklyRecapDayModel> dailyStatus;
+  final CoachNarrativeModel? coachNarrative;
 
   factory WeeklyRecapModel.fromJson(Map<String, dynamic> json) {
     final rawDays = (json['daily_status'] as List<dynamic>? ?? const []);
+    final rawCoach = json['coach_narrative'];
     return WeeklyRecapModel(
       periodStart: DateTime.parse(json['period_start'] as String),
       periodEnd: DateTime.parse(json['period_end'] as String),
@@ -286,6 +335,9 @@ class WeeklyRecapModel {
       dailyStatus: rawDays
           .map((e) => WeeklyRecapDayModel.fromJson(e as Map<String, dynamic>))
           .toList(),
+      coachNarrative: rawCoach is Map<String, dynamic>
+          ? CoachNarrativeModel.fromJson(rawCoach)
+          : null,
     );
   }
 }

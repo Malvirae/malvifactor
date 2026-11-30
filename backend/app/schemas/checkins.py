@@ -15,6 +15,22 @@ class WeeklyRecapDay(BaseModel):
     status: Literal["on_target", "over", "under", "missing"]
 
 
+class CoachHighlightSchema(BaseModel):
+    """Short emoji-prefixed highlight pill for the weekly check-in recap."""
+
+    emoji: str
+    text: str
+
+
+class CoachNarrativeSchema(BaseModel):
+    """Deterministic friendly coach narrative for the weekly check-in recap."""
+
+    headline: str
+    summary: str
+    tdee_explanation: str
+    highlights: list[CoachHighlightSchema]
+
+
 class WeeklyRecapResponse(BaseModel):
     """Summary of the 7 completed days strictly preceding a weekly check-in."""
 
@@ -35,6 +51,7 @@ class WeeklyRecapResponse(BaseModel):
     tdee_end_kcal: float | None = None
     tdee_delta_kcal: float | None = None
     daily_status: list[WeeklyRecapDay]
+    coach_narrative: CoachNarrativeSchema | None = None
 
 
 class CheckinPreviewResponse(BaseModel):

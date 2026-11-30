@@ -30,6 +30,10 @@ from app.services.access_control import (
     can_access_recipe,
     can_manage_custom_food,
 )
+from app.services.barcode_utils import (
+    ERR_DUPLICATE_HOUSEHOLD_BARCODE,
+    normalize_custom_barcode,
+)
 from app.schemas.food import (
     FoodCreate,
     FoodCustomizeRequest,
@@ -1401,7 +1405,18 @@ async def create_custom_food(
     db: AsyncSession = Depends(get_db),
 ) -> Food:
     """Create or upsert (by barcode) a custom food scoped to the current user's household."""
-    clean_ext = payload.external_id.strip().replace(" ", "") if payload.external_id else None
+    raw_ext = (
+        payload.external_id
+        if payload.external_id is not None
+        else payload.barcode
+    )
+    try:
+        clean_ext = normalize_custom_barcode(raw_ext)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
     try:
         norm_serving_g, norm_serving_label = normalize_serving_input(
             payload.serving_size_g, payload.serving_label
@@ -1529,19 +1544,68 @@ async def update_food_serving(
     return food
 
 
+async def _validate_and_check_barcode_conflict(
+    db: AsyncSession,
+    raw_barcode: str | None,
+    *,
+    current_food_id: UUID,
+    user: User,
+) -> str | None:
+    try:
+        clean_barcode = normalize_custom_barcode(raw_barcode)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    if clean_barcode is not None:
+        dup_res = await db.execute(
+            select(Food.id)
+            .where(
+                _custom_household_filter(user),
+                Food.external_id == clean_barcode,
+                Food.id != current_food_id,
+            )
+            .limit(1)
+        )
+        if dup_res.scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=ERR_DUPLICATE_HOUSEHOLD_BARCODE,
+            )
+    return clean_barcode
+
+
 @router.put("/{food_id}", response_model=FoodResponse)
+@router.patch("/{food_id}", response_model=FoodResponse)
 async def update_custom_food(
     food_id: UUID,
     payload: FoodUpdate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Food:
-    """Update a custom food owned by the current user."""
+    """Update a custom food belonging to the current user's household (including barcode)."""
     food = await _get_owned_custom_food(db, food_id, current_user)
     updates = payload.model_dump(exclude_unset=True)
     serving_touched = "serving_size_g" in updates or "serving_label" in updates
+    barcode_touched = "external_id" in updates or "barcode" in updates
+
+    if barcode_touched:
+        raw_barcode = (
+            updates["external_id"]
+            if "external_id" in updates
+            else updates.get("barcode")
+        )
+        food.external_id = await _validate_and_check_barcode_conflict(
+            db,
+            raw_barcode,
+            current_food_id=food.id,
+            user=current_user,
+        )
+
     for field, value in updates.items():
-        if field in ("serving_size_g", "serving_label"):
+        if field in ("serving_size_g", "serving_label", "external_id", "barcode"):
             continue
         if isinstance(value, str):
             value = value.strip() or None
@@ -1626,8 +1690,21 @@ async def customize_food(
             )
         updates = payload.model_dump(exclude_unset=True)
         serving_touched = "serving_size_g" in updates or "serving_label" in updates
+        barcode_touched = "external_id" in updates or "barcode" in updates
+        if barcode_touched:
+            raw_barcode = (
+                updates["external_id"]
+                if "external_id" in updates
+                else updates.get("barcode")
+            )
+            food.external_id = await _validate_and_check_barcode_conflict(
+                db,
+                raw_barcode,
+                current_food_id=food.id,
+                user=current_user,
+            )
         for field, value in updates.items():
-            if field in ("serving_size_g", "serving_label"):
+            if field in ("serving_size_g", "serving_label", "external_id", "barcode"):
                 continue
             if isinstance(value, str):
                 value = value.strip() or None

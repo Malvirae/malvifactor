@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
 import 'package:malvifactor/core/widgets/pressable_scale.dart';
@@ -16,6 +18,7 @@ import 'package:malvifactor/features/food_logger/presentation/barcode_review_she
 import 'package:malvifactor/features/food_logger/presentation/barcode_scanner_screen.dart';
 import 'package:malvifactor/features/food_logger/presentation/meal_ai_estimate_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/quantity_bottom_sheet.dart';
+import 'package:malvifactor/features/food_logger/presentation/widgets/barcode_input_field.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
@@ -417,6 +420,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   Future<void> _openCreateCustomFoodDialog() async {
     final nameCtrl = TextEditingController();
     final brandCtrl = TextEditingController();
+    final barcodeCtrl = TextEditingController();
     final servingSizeCtrl = TextEditingController();
     final servingLabelCtrl = TextEditingController();
     final kcalCtrl = TextEditingController();
@@ -424,144 +428,246 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
     final fCtrl = TextEditingController(text: '0');
     final cCtrl = TextEditingController(text: '0');
 
+    String? errorMsg;
+    var isSaving = false;
+
     final created = await showDialog<FoodModel>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Créer un aliment perso (100g)'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Nom'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: brandCtrl,
-                decoration:
-                    const InputDecoration(labelText: 'Marque (optionnel)'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: kcalCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Calories / 100g'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: pCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'P (g)'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('Créer un aliment perso (100g)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  enabled: !isSaving,
+                  decoration: const InputDecoration(labelText: 'Nom'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: brandCtrl,
+                  enabled: !isSaving,
+                  decoration:
+                      const InputDecoration(labelText: 'Marque (optionnel)'),
+                ),
+                const SizedBox(height: 10),
+                BarcodeInputField(
+                  controller: barcodeCtrl,
+                  enabled: !isSaving,
+                  onChanged: (_) {
+                    if (errorMsg != null) {
+                      setDialogState(() => errorMsg = null);
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: kcalCtrl,
+                  enabled: !isSaving,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration:
+                      const InputDecoration(labelText: 'Calories / 100g'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: pCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(labelText: 'P (g)'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: fCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'L (g)'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: fCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(labelText: 'L (g)'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: cCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'G (g)'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: cCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(labelText: 'G (g)'),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      controller: servingSizeCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Portion (g)',
-                        hintText: 'optionnel',
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: servingSizeCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Portion (g)',
+                          hintText: 'optionnel',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 3,
+                      child: TextField(
+                        controller: servingLabelCtrl,
+                        enabled: !isSaving,
+                        decoration: const InputDecoration(
+                          labelText: 'Nom portion',
+                          hintText: 'galette, pot...',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppColors.error.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      errorMsg!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFFFCA5A5),
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 3,
-                    child: TextField(
-                      controller: servingLabelCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Nom portion',
-                        hintText: 'galette, pot...',
-                      ),
-                    ),
-                  ),
                 ],
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              if (nameCtrl.text.trim().isEmpty) return;
-              final parsedServing = double.tryParse(
-                servingSizeCtrl.text.trim().replaceAll(',', '.'),
-              );
-              final validServing = (parsedServing != null &&
-                      parsedServing > 0 &&
-                      parsedServing <= 5000)
-                  ? parsedServing
-                  : null;
-              final food =
-                  await ref.read(foodRepositoryProvider).createCustomFood(
-                        name: nameCtrl.text.trim(),
-                        brand: brandCtrl.text.trim(),
-                        servingSizeG: validServing,
-                        servingLabel: validServing != null
-                            ? servingLabelCtrl.text.trim()
-                            : null,
-                        kcalPer100g: double.tryParse(
-                              kcalCtrl.text.replaceAll(',', '.'),
-                            ) ??
-                            0,
-                        proteinPer100g: double.tryParse(
-                              pCtrl.text.replaceAll(',', '.'),
-                            ) ??
-                            0,
-                        fatPer100g: double.tryParse(
-                              fCtrl.text.replaceAll(',', '.'),
-                            ) ??
-                            0,
-                        carbsPer100g: double.tryParse(
-                              cCtrl.text.replaceAll(',', '.'),
-                            ) ??
-                            0,
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.of(ctx).pop(),
+              child: const Text('Annuler'),
+            ),
+            ElevatedButton(
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      if (nameCtrl.text.trim().isEmpty) {
+                        setDialogState(
+                          () => errorMsg = 'Veuillez saisir un nom.',
+                        );
+                        return;
+                      }
+                      final parsedServing = double.tryParse(
+                        servingSizeCtrl.text.trim().replaceAll(',', '.'),
                       );
-              if (ctx.mounted) Navigator.of(ctx).pop(food);
-            },
-            child: const Text('Créer'),
-          ),
-        ],
+                      final validServing = (parsedServing != null &&
+                              parsedServing > 0 &&
+                              parsedServing <= 5000)
+                          ? parsedServing
+                          : null;
+                      final cleanBarcode = barcodeCtrl.text.trim();
+
+                      setDialogState(() {
+                        isSaving = true;
+                        errorMsg = null;
+                      });
+
+                      try {
+                        final food = await ref
+                            .read(foodRepositoryProvider)
+                            .createCustomFood(
+                              name: nameCtrl.text.trim(),
+                              brand: brandCtrl.text.trim(),
+                              externalId:
+                                  cleanBarcode.isNotEmpty ? cleanBarcode : null,
+                              servingSizeG: validServing,
+                              servingLabel: validServing != null
+                                  ? servingLabelCtrl.text.trim()
+                                  : null,
+                              kcalPer100g: double.tryParse(
+                                    kcalCtrl.text.replaceAll(',', '.'),
+                                  ) ??
+                                  0,
+                              proteinPer100g: double.tryParse(
+                                    pCtrl.text.replaceAll(',', '.'),
+                                  ) ??
+                                  0,
+                              fatPer100g: double.tryParse(
+                                    fCtrl.text.replaceAll(',', '.'),
+                                  ) ??
+                                  0,
+                              carbsPer100g: double.tryParse(
+                                    cCtrl.text.replaceAll(',', '.'),
+                                  ) ??
+                                  0,
+                            );
+                        if (ctx.mounted) Navigator.of(ctx).pop(food);
+                      } on DioException catch (e) {
+                        final detail = extractApiErrorDetail(e.response?.data);
+                        setDialogState(() {
+                          isSaving = false;
+                          errorMsg = detail ??
+                              'Impossible de créer cet aliment personnalisé.';
+                        });
+                      } catch (e) {
+                        setDialogState(() {
+                          isSaving = false;
+                          errorMsg = 'Erreur inattendue : $e';
+                        });
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.background,
+                      ),
+                    )
+                  : const Text('Créer'),
+            ),
+          ],
+        ),
       ),
     );
 
+    nameCtrl.dispose();
+    brandCtrl.dispose();
+    barcodeCtrl.dispose();
+    servingSizeCtrl.dispose();
+    servingLabelCtrl.dispose();
+    kcalCtrl.dispose();
+    pCtrl.dispose();
+    fCtrl.dispose();
+    cCtrl.dispose();
+
     if (created != null && mounted) {
+      ref.invalidate(customFoodsProvider);
+      ref.invalidate(foodSuggestionsProvider);
       await _openQuantitySheet(
         food: created,
         defaultToPortions: created.hasServing,
@@ -1191,76 +1297,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      Consumer(
-                        builder: (context, ref, _) {
-                          final itemCount = ref.watch(
-                            foodBasketProvider.select((b) => b.itemCount),
-                          );
-                          final isSubmitting = ref.watch(
-                            foodBasketProvider.select((b) => b.isSubmitting),
-                          );
-                          final disableAnim =
-                              MediaQuery.disableAnimationsOf(context);
-                          return ElevatedButton(
-                            onPressed: itemCount == 0 || isSubmitting
-                                ? null
-                                : _submitBasket,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFF8FAFC),
-                              foregroundColor: AppColors.background,
-                              disabledBackgroundColor:
-                                  AppColors.surfaceElevated,
-                              disabledForegroundColor: AppColors.textMuted,
-                              minimumSize: const Size(106, 44),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 11,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                            ),
-                            child: isSubmitting
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: AppColors.background,
-                                    ),
-                                  )
-                                : AnimatedSwitcher(
-                                    duration: disableAnim
-                                        ? Duration.zero
-                                        : const Duration(milliseconds: 180),
-                                    transitionBuilder: (child, anim) =>
-                                        ScaleTransition(
-                                      scale: Tween<double>(begin: 0.86, end: 1.0)
-                                          .animate(
-                                        CurvedAnimation(
-                                          parent: anim,
-                                          curve: Curves.easeOutBack,
-                                        ),
-                                      ),
-                                      child: FadeTransition(
-                                        opacity: anim,
-                                        child: child,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      itemCount > 0
-                                          ? 'Logger ($itemCount)'
-                                          : 'Logger',
-                                      key: ValueKey<int>(itemCount),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 14,
-                                      ),
-                                    ),
-                                  ),
-                          );
-                        },
-                      ),
+                      _BasketSubmitButton(onSubmit: _submitBasket),
                     ],
                   ),
                 ),
@@ -2129,6 +2166,127 @@ class _BasketDrawer extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _BasketSubmitButton extends ConsumerStatefulWidget {
+  const _BasketSubmitButton({required this.onSubmit});
+
+  final VoidCallback onSubmit;
+
+  @override
+  ConsumerState<_BasketSubmitButton> createState() =>
+      _BasketSubmitButtonState();
+}
+
+class _BasketSubmitButtonState extends ConsumerState<_BasketSubmitButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _bounceController;
+  late final Animation<double> _bounceScale;
+
+  @override
+  void initState() {
+    super.initState();
+    _bounceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    );
+    _bounceScale = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.0, end: 1.09)
+            .chain(CurveTween(curve: Curves.easeOutCubic)),
+        weight: 42,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.09, end: 1.0)
+            .chain(CurveTween(curve: Curves.easeOutBack)),
+        weight: 58,
+      ),
+    ]).animate(_bounceController);
+  }
+
+  @override
+  void dispose() {
+    _bounceController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final itemCount = ref.watch(
+      foodBasketProvider.select((b) => b.itemCount),
+    );
+    final isSubmitting = ref.watch(
+      foodBasketProvider.select((b) => b.isSubmitting),
+    );
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+
+    ref.listen<int>(
+      foodBasketProvider.select((b) => b.itemCount),
+      (previous, next) {
+        if (previous != null && next > previous) {
+          HapticFeedback.lightImpact();
+          if (!disableAnim) {
+            _bounceController.forward(from: 0.0);
+          }
+        }
+      },
+    );
+
+    return ScaleTransition(
+      scale: disableAnim ? const AlwaysStoppedAnimation(1.0) : _bounceScale,
+      child: ElevatedButton(
+        onPressed: itemCount == 0 || isSubmitting ? null : widget.onSubmit,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFFF8FAFC),
+          foregroundColor: AppColors.background,
+          disabledBackgroundColor: AppColors.surfaceElevated,
+          disabledForegroundColor: AppColors.textMuted,
+          minimumSize: const Size(106, 44),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 11,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ),
+        child: isSubmitting
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.background,
+                ),
+              )
+            : AnimatedSwitcher(
+                duration: disableAnim
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                transitionBuilder: (child, anim) => ScaleTransition(
+                  scale: Tween<double>(begin: 0.86, end: 1.0).animate(
+                    CurvedAnimation(
+                      parent: anim,
+                      curve: Curves.easeOutBack,
+                    ),
+                  ),
+                  child: FadeTransition(
+                    opacity: anim,
+                    child: child,
+                  ),
+                ),
+                child: Text(
+                  itemCount > 0 ? 'Logger ($itemCount)' : 'Logger',
+                  key: ValueKey<int>(itemCount),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
       ),
     );
   }

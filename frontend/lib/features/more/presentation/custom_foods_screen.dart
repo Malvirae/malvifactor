@@ -1,12 +1,16 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
+import 'package:malvifactor/features/food_logger/presentation/widgets/barcode_input_field.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
+import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 
 class CustomFoodsScreen extends ConsumerStatefulWidget {
   const CustomFoodsScreen({super.key});
@@ -30,6 +34,9 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
   Future<void> _openFoodEditor({FoodModel? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final brandCtrl = TextEditingController(text: existing?.brand ?? '');
+    final barcodeCtrl = TextEditingController(
+      text: (existing?.externalId ?? '').trim(),
+    );
     final servingCtrl = TextEditingController(
       text: (existing != null && existing.hasServing)
           ? _fmt(existing.servingSizeG!)
@@ -54,177 +61,285 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
       text: existing != null ? _fmt(existing.fiberPer100g) : '0',
     );
 
+    String? errorMsg;
+    var isSaving = false;
+
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: Text(
-          existing == null
-              ? 'Nouvel aliment personnalisé'
-              : 'Modifier l’aliment',
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Nom *'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: brandCtrl,
-                decoration:
-                    const InputDecoration(labelText: 'Marque (optionnel)'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: kcalCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration:
-                          const InputDecoration(labelText: 'Calories / 100g'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: Text(
+            existing == null
+                ? 'Nouvel aliment personnalisé'
+                : 'Modifier l’aliment',
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  enabled: !isSaving,
+                  decoration: const InputDecoration(labelText: 'Nom *'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: brandCtrl,
+                  enabled: !isSaving,
+                  decoration:
+                      const InputDecoration(labelText: 'Marque (optionnel)'),
+                ),
+                const SizedBox(height: 10),
+                BarcodeInputField(
+                  controller: barcodeCtrl,
+                  enabled: !isSaving,
+                  onChanged: (_) {
+                    if (errorMsg != null) {
+                      setDialogState(() => errorMsg = null);
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: kcalCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Calories / 100g',
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: fiberCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration:
-                          const InputDecoration(labelText: 'Fibres / 100g'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: fiberCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration:
+                            const InputDecoration(labelText: 'Fibres / 100g'),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: pCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'P (g)'),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: pCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(labelText: 'P (g)'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: fCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'L (g)'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: fCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(labelText: 'L (g)'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: cCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'G (g)'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: cCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(labelText: 'G (g)'),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      controller: servingCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Portion (g)',
-                        hintText: 'optionnel',
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: servingCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Portion (g)',
+                          hintText: 'optionnel',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 3,
+                      child: TextField(
+                        controller: servingLabelCtrl,
+                        enabled: !isSaving,
+                        decoration: const InputDecoration(
+                          labelText: 'Nom portion',
+                          hintText: 'galette, pot, tranche...',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppColors.error.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      errorMsg!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFFFCA5A5),
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 3,
-                    child: TextField(
-                      controller: servingLabelCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Nom portion',
-                        hintText: 'galette, pot, tranche...',
-                      ),
-                    ),
-                  ),
                 ],
-              ),
-            ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.of(ctx).pop(false),
+              child: const Text('Annuler'),
+            ),
+            ElevatedButton(
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      if (nameCtrl.text.trim().isEmpty) {
+                        setDialogState(
+                          () => errorMsg = 'Veuillez saisir un nom.',
+                        );
+                        return;
+                      }
+                      double parse(TextEditingController c, double fallback) =>
+                          double.tryParse(c.text.trim().replaceAll(',', '.')) ??
+                          fallback;
+                      double? parseOptionalServing(TextEditingController c) {
+                        final raw = c.text.trim().replaceAll(',', '.');
+                        if (raw.isEmpty) return null;
+                        final v = double.tryParse(raw);
+                        if (v == null || v <= 0 || v > 5000) return null;
+                        return v;
+                      }
+
+                      final nextServingG = parseOptionalServing(servingCtrl);
+                      final nextServingLabel = nextServingG != null
+                          ? servingLabelCtrl.text.trim()
+                          : null;
+                      final cleanBarcode = barcodeCtrl.text.trim();
+
+                      setDialogState(() {
+                        isSaving = true;
+                        errorMsg = null;
+                      });
+
+                      try {
+                        final repo = ref.read(foodRepositoryProvider);
+                        if (existing == null) {
+                          await repo.createCustomFood(
+                            name: nameCtrl.text.trim(),
+                            brand: brandCtrl.text.trim(),
+                            externalId:
+                                cleanBarcode.isNotEmpty ? cleanBarcode : null,
+                            servingSizeG: nextServingG,
+                            servingLabel: nextServingLabel,
+                            kcalPer100g: parse(kcalCtrl, 0.0),
+                            proteinPer100g: parse(pCtrl, 0.0),
+                            fatPer100g: parse(fCtrl, 0.0),
+                            carbsPer100g: parse(cCtrl, 0.0),
+                            fiberPer100g: parse(fiberCtrl, 0.0),
+                          );
+                        } else {
+                          await repo.updateCustomFood(
+                            foodId: existing.id,
+                            name: nameCtrl.text.trim(),
+                            brand: brandCtrl.text.trim(),
+                            externalId: cleanBarcode,
+                            updateExternalId: true,
+                            servingSizeG: nextServingG,
+                            servingLabel: nextServingLabel,
+                            updateServing: true,
+                            kcalPer100g: parse(kcalCtrl, existing.kcalPer100g),
+                            proteinPer100g:
+                                parse(pCtrl, existing.proteinPer100g),
+                            fatPer100g: parse(fCtrl, existing.fatPer100g),
+                            carbsPer100g: parse(cCtrl, existing.carbsPer100g),
+                            fiberPer100g: parse(fiberCtrl, existing.fiberPer100g),
+                          );
+                        }
+                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                      } on DioException catch (e) {
+                        final detail = extractApiErrorDetail(e.response?.data);
+                        setDialogState(() {
+                          isSaving = false;
+                          errorMsg = detail ??
+                              (e.response?.statusCode == 409
+                                  ? 'Ce code-barres est déjà associé à un autre aliment personnalisé de votre foyer.'
+                                  : 'Impossible d’enregistrer cet aliment.');
+                        });
+                      } catch (e) {
+                        setDialogState(() {
+                          isSaving = false;
+                          errorMsg = 'Erreur inattendue : $e';
+                        });
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.background,
+                      ),
+                    )
+                  : Text(existing == null ? 'Créer' : 'Enregistrer'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              if (nameCtrl.text.trim().isEmpty) return;
-              double parse(TextEditingController c, double fallback) =>
-                  double.tryParse(c.text.trim().replaceAll(',', '.')) ??
-                  fallback;
-              double? parseOptionalServing(TextEditingController c) {
-                final raw = c.text.trim().replaceAll(',', '.');
-                if (raw.isEmpty) return null;
-                final v = double.tryParse(raw);
-                if (v == null || v <= 0 || v > 5000) return null;
-                return v;
-              }
-
-              final nextServingG = parseOptionalServing(servingCtrl);
-              final nextServingLabel = nextServingG != null
-                  ? servingLabelCtrl.text.trim()
-                  : null;
-
-              final repo = ref.read(foodRepositoryProvider);
-              if (existing == null) {
-                await repo.createCustomFood(
-                  name: nameCtrl.text.trim(),
-                  brand: brandCtrl.text.trim(),
-                  servingSizeG: nextServingG,
-                  servingLabel: nextServingLabel,
-                  kcalPer100g: parse(kcalCtrl, 0.0),
-                  proteinPer100g: parse(pCtrl, 0.0),
-                  fatPer100g: parse(fCtrl, 0.0),
-                  carbsPer100g: parse(cCtrl, 0.0),
-                  fiberPer100g: parse(fiberCtrl, 0.0),
-                );
-              } else {
-                await repo.updateCustomFood(
-                  foodId: existing.id,
-                  name: nameCtrl.text.trim(),
-                  brand: brandCtrl.text.trim(),
-                  servingSizeG: nextServingG,
-                  servingLabel: nextServingLabel,
-                  updateServing: true,
-                  kcalPer100g: parse(kcalCtrl, existing.kcalPer100g),
-                  proteinPer100g: parse(pCtrl, existing.proteinPer100g),
-                  fatPer100g: parse(fCtrl, existing.fatPer100g),
-                  carbsPer100g: parse(cCtrl, existing.carbsPer100g),
-                  fiberPer100g: parse(fiberCtrl, existing.fiberPer100g),
-                );
-              }
-              if (ctx.mounted) Navigator.of(ctx).pop(true);
-            },
-            child: Text(existing == null ? 'Créer' : 'Enregistrer'),
-          ),
-        ],
       ),
     );
 
+    nameCtrl.dispose();
+    brandCtrl.dispose();
+    barcodeCtrl.dispose();
+    servingCtrl.dispose();
+    servingLabelCtrl.dispose();
+    kcalCtrl.dispose();
+    pCtrl.dispose();
+    fCtrl.dispose();
+    cCtrl.dispose();
+    fiberCtrl.dispose();
+
     if (saved == true) {
       ref.invalidate(customFoodsProvider);
+      ref.invalidate(foodSuggestionsProvider);
     }
   }
 
@@ -314,7 +429,12 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
                         .where(
                           (f) =>
                               f.name.toLowerCase().contains(_filterQuery) ||
-                              (f.brand ?? '').toLowerCase().contains(_filterQuery),
+                              (f.brand ?? '')
+                                  .toLowerCase()
+                                  .contains(_filterQuery) ||
+                              (f.externalId ?? '')
+                                  .toLowerCase()
+                                  .contains(_filterQuery),
                         )
                         .toList();
 

@@ -7,7 +7,7 @@ directly with the Python standard library.
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Literal, Sequence
+from typing import Any, Literal, Sequence
 
 from app.core.timezone import to_local_date
 
@@ -112,6 +112,7 @@ class WeeklyRecapResult:
     tdee_end_kcal: float | None
     tdee_delta_kcal: float | None
     daily_status: list[WeeklyRecapDayResult]
+    coach_narrative: Any | None = None
 
 
 def normalize_target_rate(goal_type: str, target_rate_kg_per_week: float) -> float:

@@ -7,6 +7,7 @@ import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/router/app_router.dart';
 import 'package:malvifactor/core/services/ota_update_service.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
@@ -191,7 +192,9 @@ class _MainShellState extends ConsumerState<MainShell> {
                       selected: currentIndex == 1,
                       onTap: () => _onSelectTab(1),
                     ),
-                    GestureDetector(
+                    PressableScale(
+                      scale: 0.92,
+                      borderRadius: BorderRadius.circular(999),
                       onTap: () => openFoodLoggerSheet(
                         context,
                         targetDate: activeJournalDate,
@@ -200,9 +203,16 @@ class _MainShellState extends ConsumerState<MainShell> {
                       child: Container(
                         width: 44,
                         height: 44,
-                        decoration: const BoxDecoration(
+                        decoration: BoxDecoration(
                           color: AppColors.textPrimary,
                           shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.white.withValues(alpha: 0.14),
+                              blurRadius: 10,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
                         ),
                         child: const Icon(
                           LucideIcons.plus,

@@ -719,6 +719,8 @@ class FoodRepository {
     required String foodId,
     required String name,
     String? brand,
+    String? externalId,
+    bool updateExternalId = false,
     double? servingSizeG,
     String? servingLabel,
     bool updateServing = true,
@@ -733,6 +735,7 @@ class FoodRepository {
       data: {
         'name': name.trim(),
         'brand': brand?.trim() ?? '',
+        if (updateExternalId) 'external_id': externalId?.trim() ?? '',
         if (updateServing) 'serving_size_g': servingSizeG,
         if (updateServing)
           'serving_label': servingSizeG == null

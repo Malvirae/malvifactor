@@ -26,6 +26,8 @@ class FoodBase(BaseModel):
 class FoodCreate(FoodBase):
     """Payload to create a custom food."""
 
+    barcode: str | None = Field(default=None, max_length=64)
+
 
 class FoodUpdate(BaseModel):
     """Payload to update an existing custom food."""
@@ -33,7 +35,8 @@ class FoodUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=255)
     stores: str | None = Field(default=None, max_length=255)
-    external_id: str | None = Field(default=None, max_length=128)
+    external_id: str | None = Field(default=None, max_length=64)
+    barcode: str | None = Field(default=None, max_length=64)
     serving_size_g: float | None = Field(default=None, gt=0.0, le=5000.0)
     serving_label: str | None = Field(default=None, max_length=100)
     kcal_per_100g: float | None = Field(default=None, ge=0.0)
@@ -49,6 +52,8 @@ class FoodCustomizeRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=255)
     stores: str | None = Field(default=None, max_length=255)
+    external_id: str | None = Field(default=None, max_length=64)
+    barcode: str | None = Field(default=None, max_length=64)
     serving_size_g: float | None = Field(default=None, gt=0.0, le=5000.0)
     serving_label: str | None = Field(default=None, max_length=100)
     kcal_per_100g: float | None = Field(default=None, ge=0.0)

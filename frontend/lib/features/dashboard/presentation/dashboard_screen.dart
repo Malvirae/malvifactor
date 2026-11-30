@@ -402,55 +402,58 @@ class _DashboardBody extends StatelessWidget {
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: _HabitHeatmapCard(
-                      title: 'Pesées',
-                      subtitle: '30 derniers jours',
-                      keys: last30Keys,
-                      activeKeys: weightDaysSet,
-                      activeColor: AppColors.carbs,
-                      weekCount: weightThisWeek,
-                      onTap: () => onOpenMetric(MetricCategory.weightHabits),
-                      onCellTap: (idx) {
-                        final key = last30Keys[idx];
-                        final entry = weightByKey[key];
-                        if (entry != null) {
-                          showWeightHabitDetailSheet(
-                            context,
-                            date: last30Dates[idx],
-                            entry: entry,
-                          );
-                        }
-                      },
+              FadeSlideIn(
+                delayMs: 120,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _HabitHeatmapCard(
+                        title: 'Pesées',
+                        subtitle: '30 derniers jours',
+                        keys: last30Keys,
+                        activeKeys: weightDaysSet,
+                        activeColor: AppColors.carbs,
+                        weekCount: weightThisWeek,
+                        onTap: () => onOpenMetric(MetricCategory.weightHabits),
+                        onCellTap: (idx) {
+                          final key = last30Keys[idx];
+                          final entry = weightByKey[key];
+                          if (entry != null) {
+                            showWeightHabitDetailSheet(
+                              context,
+                              date: last30Dates[idx],
+                              entry: entry,
+                            );
+                          }
+                        },
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _HabitHeatmapCard(
-                      title: 'Journal alimentaire',
-                      subtitle: '30 derniers jours',
-                      keys: last30Keys,
-                      activeKeys: logDaysSet,
-                      activeColor: AppColors.calories,
-                      weekCount: logsThisWeek,
-                      onTap: () => onOpenMetric(MetricCategory.foodHabits),
-                      onCellTap: (idx) {
-                        final key = last30Keys[idx];
-                        final summary = logSummaryByKey[key];
-                        if (summary != null) {
-                          showFoodHabitDetailSheet(
-                            context,
-                            date: last30Dates[idx],
-                            summary: summary,
-                            targets: data.dayLogs.targets,
-                          );
-                        }
-                      },
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _HabitHeatmapCard(
+                        title: 'Journal alimentaire',
+                        subtitle: '30 derniers jours',
+                        keys: last30Keys,
+                        activeKeys: logDaysSet,
+                        activeColor: AppColors.calories,
+                        weekCount: logsThisWeek,
+                        onTap: () => onOpenMetric(MetricCategory.foodHabits),
+                        onCellTap: (idx) {
+                          final key = last30Keys[idx];
+                          final summary = logSummaryByKey[key];
+                          if (summary != null) {
+                            showFoodHabitDetailSheet(
+                              context,
+                              date: last30Dates[idx],
+                              summary: summary,
+                              targets: data.dayLogs.targets,
+                            );
+                          }
+                        },
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),

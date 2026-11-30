@@ -14,6 +14,7 @@ from app.models.user import (
     ProteinPreference,
     UserProfile,
 )
+from app.services.checkin_coach_service import build_weekly_coach_narrative
 from app.services.tdee_math import (
     CALIBRATED_NUTRITION_DAYS,
     DAILY_TDEE_ALPHA,
@@ -515,7 +516,7 @@ async def compute_weekly_recap(
             else float(w.weight_kg)
         )
 
-    return compute_weekly_recap_pure(
+    recap = compute_weekly_recap_pure(
         checkin_date=checkin_date,
         daily_macros=daily_macros,
         target_history=target_history_tuples,
@@ -525,6 +526,13 @@ async def compute_weekly_recap(
         daily_tdee=series.daily_tdee,
         earliest_history_day=series.earliest_history_day,
     )
+    recap.coach_narrative = build_weekly_coach_narrative(
+        recap,
+        goal_type=profile.goal_type.value,
+        target_rate_kg_per_week=float(profile.target_rate_kg_per_week),
+        algorithm_status=series.algorithm_status,
+    )
+    return recap
 
 
 async def compute_adaptive_checkin(

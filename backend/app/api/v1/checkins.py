@@ -19,13 +19,17 @@ from app.schemas.checkins import (
     AnalyticsPoint,
     AnalyticsResponse,
     CheckinPreviewResponse,
+    CoachHighlightSchema,
+    CoachNarrativeSchema,
     WeeklyCheckinResponse,
     WeeklyRecapDay,
     WeeklyRecapResponse,
 )
 from app.services.tdee_engine import (
+    WeeklyRecapResult,
     compute_adaptive_checkin,
     compute_daily_tdee_series,
+    compute_weekly_recap,
     get_target_history_rows,
     is_real_weekly_checkin_clause,
     resolve_analytics_day_weight,
@@ -33,6 +37,75 @@ from app.services.tdee_engine import (
 )
 
 router = APIRouter(prefix="/checkins", tags=["checkins"])
+
+
+def _serialize_weekly_recap(recap: WeeklyRecapResult) -> WeeklyRecapResponse:
+    narrative_payload: CoachNarrativeSchema | None = None
+    if recap.coach_narrative is not None:
+        n = recap.coach_narrative
+        narrative_payload = CoachNarrativeSchema(
+            headline=n.headline,
+            summary=n.summary,
+            tdee_explanation=n.tdee_explanation,
+            highlights=[
+                CoachHighlightSchema(emoji=h.emoji, text=h.text)
+                for h in n.highlights
+            ],
+        )
+
+    return WeeklyRecapResponse(
+        period_start=recap.period_start,
+        period_end=recap.period_end,
+        logged_days=recap.logged_days,
+        days_on_target=recap.days_on_target,
+        avg_kcal=recap.avg_kcal,
+        avg_protein_g=recap.avg_protein_g,
+        avg_fat_g=recap.avg_fat_g,
+        avg_carbs_g=recap.avg_carbs_g,
+        target_kcal=recap.target_kcal,
+        target_protein_g=recap.target_protein_g,
+        trend_weight_start_kg=recap.trend_weight_start_kg,
+        trend_weight_end_kg=recap.trend_weight_end_kg,
+        trend_weight_delta_kg=recap.trend_weight_delta_kg,
+        tdee_start_kcal=recap.tdee_start_kcal,
+        tdee_end_kcal=recap.tdee_end_kcal,
+        tdee_delta_kcal=recap.tdee_delta_kcal,
+        daily_status=[
+            WeeklyRecapDay(
+                date=day.date,
+                day_letter=day.day_letter,
+                kcal=day.kcal,
+                target_kcal=day.target_kcal,
+                status=day.status,
+            )
+            for day in recap.daily_status
+        ],
+        coach_narrative=narrative_payload,
+    )
+
+
+@router.get("/weekly-recap", response_model=WeeklyRecapResponse)
+async def get_weekly_recap(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> WeeklyRecapResponse:
+    """Return the 7-day completed weekly recap with friendly coach narrative anytime."""
+    profile = await _get_or_create_profile(db, current_user)
+    ref_date = local_today()
+    recap_start = ref_date - timedelta(days=7)
+    series = await compute_daily_tdee_series(
+        db,
+        profile,
+        start_date=recap_start,
+        end_date=ref_date,
+    )
+    recap = await compute_weekly_recap(
+        db,
+        profile,
+        checkin_date=ref_date,
+        series=series,
+    )
+    return _serialize_weekly_recap(recap)
 
 
 @router.get("/preview", response_model=CheckinPreviewResponse)
@@ -52,37 +125,11 @@ async def preview_checkin(
         profile.current_tdee_kcal = comp.calculated_tdee_kcal
         await db.commit()
 
-    weekly_recap_payload: WeeklyRecapResponse | None = None
-    if comp.weekly_recap is not None:
-        recap = comp.weekly_recap
-        weekly_recap_payload = WeeklyRecapResponse(
-            period_start=recap.period_start,
-            period_end=recap.period_end,
-            logged_days=recap.logged_days,
-            days_on_target=recap.days_on_target,
-            avg_kcal=recap.avg_kcal,
-            avg_protein_g=recap.avg_protein_g,
-            avg_fat_g=recap.avg_fat_g,
-            avg_carbs_g=recap.avg_carbs_g,
-            target_kcal=recap.target_kcal,
-            target_protein_g=recap.target_protein_g,
-            trend_weight_start_kg=recap.trend_weight_start_kg,
-            trend_weight_end_kg=recap.trend_weight_end_kg,
-            trend_weight_delta_kg=recap.trend_weight_delta_kg,
-            tdee_start_kcal=recap.tdee_start_kcal,
-            tdee_end_kcal=recap.tdee_end_kcal,
-            tdee_delta_kcal=recap.tdee_delta_kcal,
-            daily_status=[
-                WeeklyRecapDay(
-                    date=day.date,
-                    day_letter=day.day_letter,
-                    kcal=day.kcal,
-                    target_kcal=day.target_kcal,
-                    status=day.status,
-                )
-                for day in recap.daily_status
-            ],
-        )
+    weekly_recap_payload: WeeklyRecapResponse | None = (
+        _serialize_weekly_recap(comp.weekly_recap)
+        if comp.weekly_recap is not None
+        else None
+    )
 
     return CheckinPreviewResponse(
         checkin_date=comp.checkin_date,

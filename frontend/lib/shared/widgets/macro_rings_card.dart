@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
-import 'package:malvifactor/core/widgets/pressable_scale.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 
 class MacroRingsCard extends StatefulWidget {
@@ -65,7 +65,7 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
             children: [
               Expanded(
                 child: _SideMetric(
-                  value: remainingKcalInt.toString(),
+                  value: remainingKcalInt.toDouble(),
                   label: isOverKcal ? 'Au-dessus' : 'Restant',
                   color: isOverKcal ? AppColors.error : AppColors.textPrimary,
                 ),
@@ -78,7 +78,7 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
                     tween: Tween<double>(end: kcalProgress),
                     duration: MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
-                        : const Duration(milliseconds: 250),
+                        : const Duration(milliseconds: 450),
                     curve: Curves.easeOutCubic,
                     builder: (_, animatedProgress, child) => CustomPaint(
                       painter: _CalorieArcPainter(
@@ -92,36 +92,37 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
                     child: Center(
                       child: Padding(
                         padding: const EdgeInsets.only(top: 10),
-                        child: AnimatedSwitcher(
-                          duration: MediaQuery.disableAnimationsOf(context)
-                              ? Duration.zero
-                              : const Duration(milliseconds: 180),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeOutCubic,
-                          child: Column(
-                            key: ValueKey<String>('${_showRemaining}_$centerValue'),
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '$centerValue',
-                                style: AppTheme.numericStyle(
-                                  fontSize: 32,
-                                  fontWeight: FontWeight.w800,
-                                  color: isOverKcal && _showRemaining
-                                      ? AppColors.error
-                                      : AppColors.textPrimary,
-                                ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedNumberText(
+                              value: centerValue.toDouble(),
+                              duration: const Duration(milliseconds: 420),
+                              formatter: (v) => '${v.round()}',
+                              style: AppTheme.numericStyle(
+                                fontSize: 32,
+                                fontWeight: FontWeight.w800,
+                                color: isOverKcal && _showRemaining
+                                    ? AppColors.error
+                                    : AppColors.textPrimary,
                               ),
-                              Text(
+                            ),
+                            AnimatedSwitcher(
+                              duration: MediaQuery.disableAnimationsOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 200),
+                              switchInCurve: Curves.easeOutCubic,
+                              child: Text(
                                 centerLabel,
+                                key: ValueKey<String>(centerLabel),
                                 style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
                                   color: AppColors.textSecondary,
                                 ),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -130,7 +131,7 @@ class _MacroRingsCardState extends State<MacroRingsCard> {
               ),
               Expanded(
                 child: _SideMetric(
-                  value: widget.targets.kcal.round().toString(),
+                  value: targetKcalInt.toDouble(),
                   label: 'Cible',
                   color: AppColors.textPrimary,
                 ),
@@ -213,7 +214,7 @@ class _SideMetric extends StatelessWidget {
     required this.color,
   });
 
-  final String value;
+  final double value;
   final String label;
   final Color color;
 
@@ -222,8 +223,10 @@ class _SideMetric extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          value,
+        AnimatedNumberText(
+          value: value,
+          duration: const Duration(milliseconds: 420),
+          formatter: (v) => '${v.round()}',
           style: AppTheme.numericStyle(
             fontSize: 18,
             fontWeight: FontWeight.w800,
@@ -268,9 +271,8 @@ class _CompactMacroColumn extends StatelessWidget {
     final consumedInt = consumed.round();
     final remainingInt = targetInt - consumedInt;
     final isOver = remainingInt < 0 && targetInt > 0;
-    final displayText = showRemaining
-        ? (isOver ? '${remainingInt}g' : '${remainingInt}g rest.')
-        : '$consumedInt / ${targetInt}g';
+    final numericTarget =
+        showRemaining ? remainingInt.toDouble() : consumedInt.toDouble();
 
     return Column(
       children: [
@@ -286,18 +288,23 @@ class _CompactMacroColumn extends StatelessWidget {
         AnimatedMacroBar(
           value: ratio,
           minHeight: 5,
+          duration: const Duration(milliseconds: 450),
           backgroundColor: AppColors.surfaceElevated,
           color: isOver ? AppColors.error : color,
         ),
         const SizedBox(height: 6),
-        AnimatedSwitcher(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 180),
-          switchInCurve: Curves.easeOutCubic,
-          child: Text(
-            displayText,
-            key: ValueKey<String>(displayText),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: AnimatedNumberText(
+            value: numericTarget,
+            duration: const Duration(milliseconds: 400),
+            formatter: (v) {
+              final rounded = v.round();
+              if (showRemaining) {
+                return isOver ? '${rounded}g' : '${rounded}g rest.';
+              }
+              return '$rounded / ${targetInt}g';
+            },
             style: AppTheme.numericStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
@@ -388,6 +395,19 @@ class _CalorieArcPainter extends CustomPainter {
 
     canvas.drawArc(rect, startAngle, sweepTotal, false, trackPaint);
     if (progress > 0) {
+      final glowPaint = Paint()
+        ..color = progressColor.withValues(alpha: 0.24)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth + 4.0
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0);
+      canvas.drawArc(
+        rect,
+        startAngle,
+        sweepTotal * progress,
+        false,
+        glowPaint,
+      );
       canvas.drawArc(
         rect,
         startAngle,

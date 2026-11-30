@@ -248,13 +248,25 @@ class _WeightTrendDetailViewState extends ConsumerState<WeightTrendDetailView> {
                 AnimatedSwitcher(
                   duration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 180),
+                      : const Duration(milliseconds: 260),
                   switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.985, end: 1.0).animate(anim),
+                      child: child,
+                    ),
+                  ),
                   child: RepaintBoundary(
                     key: ValueKey<String>('${range.name}_$expandedScale'),
                     child: SizedBox(
                       height: 230,
                       child: LineChart(
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 260),
+                        curve: Curves.easeOutCubic,
                     LineChartData(
                       minX: 0,
                       maxX: math.max(1, windowCount - 1).toDouble(),

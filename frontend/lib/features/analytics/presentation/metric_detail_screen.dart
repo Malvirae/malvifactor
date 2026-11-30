@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/analytics/presentation/widgets/body_fat_view.dart';
 import 'package:malvifactor/features/analytics/presentation/widgets/expenditure_view.dart';
 import 'package:malvifactor/features/analytics/presentation/widgets/goal_progress_view.dart';
@@ -69,8 +70,15 @@ class _MetricDetailScreenState extends ConsumerState<MetricDetailScreen> {
   Widget _buildFullMetricView() {
     final ctxAsync = ref.watch(fullMetricContextProvider);
     return ctxAsync.when(
-      loading: () => const Center(
-        child: CircularProgressIndicator(color: AppColors.calories),
+      loading: () => ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        children: const [
+          ShimmerBox(height: 330, borderRadius: 18),
+          SizedBox(height: 14),
+          ShimmerBox(height: 92, borderRadius: 18),
+          SizedBox(height: 14),
+          ShimmerBox(height: 220, borderRadius: 18),
+        ],
       ),
       error: (e, _) => Center(
         child: Padding(

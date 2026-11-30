@@ -33,9 +33,14 @@ class BarcodeScannerScreen extends ConsumerStatefulWidget {
   const BarcodeScannerScreen({
     super.key,
     this.isActive = true,
+    this.returnRawCodeOnly = false,
   });
 
   final bool isActive;
+
+  /// When true, immediately pops with the raw scanned/entered barcode [String]
+  /// instead of querying the food database (used when editing a custom food's barcode).
+  final bool returnRawCodeOnly;
 
   @override
   ConsumerState<BarcodeScannerScreen> createState() =>
@@ -448,6 +453,15 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     }
     if (!mounted) return;
 
+    if (widget.returnRawCodeOnly) {
+      if (withLockShowcase && !MediaQuery.disableAnimationsOf(context)) {
+        await Future<void>.delayed(const Duration(milliseconds: 260));
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop<String>(clean);
+      return;
+    }
+
     _slowLookupTimer?.cancel();
     setState(() {
       _isSearching = true;
@@ -675,7 +689,11 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scanner un code-barres'),
+        title: Text(
+          widget.returnRawCodeOnly
+              ? 'Scanner le code-barres'
+              : 'Scanner un code-barres',
+        ),
         actions: [
           if (cameraControlsActive) ...[
             Padding(

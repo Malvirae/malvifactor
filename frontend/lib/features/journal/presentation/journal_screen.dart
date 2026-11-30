@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
+import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
@@ -1460,31 +1461,38 @@ class _JournalDayPageState extends ConsumerState<_JournalDayPage> {
           }
           return false;
         },
-        child: Stack(
-          children: [
-            _HourlyTimelineList(
-              controller: _scrollController,
-              selectedDate: widget.date,
-              entries: entries,
-              selectedIds: widget.selectedIds,
-              pendingAction: widget.pendingAction,
-              onAddAtHour: widget.onAddAtHour,
-              onToggleSelect: widget.onToggleSelect,
-              onEditItem: widget.onEditItem,
-              onDeleteItem: widget.onDeleteItem,
-            ),
-            if (isColdLoading)
-              const Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: LinearProgressIndicator(
-                  minHeight: 2,
-                  backgroundColor: Colors.transparent,
-                  valueColor: AlwaysStoppedAnimation<Color>(AppColors.calories),
+        child: AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          child: isColdLoading
+              ? ListView(
+                  key: const ValueKey<String>('journal_loading'),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                  children: const [
+                    ShimmerBox(height: 68, borderRadius: 16),
+                    SizedBox(height: 12),
+                    ShimmerBox(height: 92, borderRadius: 16),
+                    SizedBox(height: 12),
+                    ShimmerBox(height: 68, borderRadius: 16),
+                    SizedBox(height: 12),
+                    ShimmerBox(height: 84, borderRadius: 16),
+                  ],
+                )
+              : _HourlyTimelineList(
+                  key: ValueKey<String>('journal_${widget.dateKey}'),
+                  controller: _scrollController,
+                  selectedDate: widget.date,
+                  entries: entries,
+                  selectedIds: widget.selectedIds,
+                  pendingAction: widget.pendingAction,
+                  onAddAtHour: widget.onAddAtHour,
+                  onToggleSelect: widget.onToggleSelect,
+                  onEditItem: widget.onEditItem,
+                  onDeleteItem: widget.onDeleteItem,
                 ),
-              ),
-          ],
         ),
       ),
     );
@@ -1571,7 +1579,7 @@ class _MiniMacroBar extends StatelessWidget {
         target <= 0 ? 0.0 : (consumed / safeTarget).clamp(0.0, 1.0);
     final animDuration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 220);
+        : const Duration(milliseconds: 360);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1653,6 +1661,7 @@ class _MiniMacroBar extends StatelessWidget {
 
 class _HourlyTimelineList extends StatelessWidget {
   const _HourlyTimelineList({
+    super.key,
     this.controller,
     required this.selectedDate,
     required this.entries,

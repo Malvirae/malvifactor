@@ -5,9 +5,10 @@ class AppColors {
   const AppColors._();
 
   static const Color background = Color(0xFF0B0C0E);
-  static const Color surface = Color(0xFF16181D);
-  static const Color surfaceElevated = Color(0xFF1E2128);
+  static const Color surface = Color(0xFF15171D);
+  static const Color surfaceElevated = Color(0xFF1D2028);
   static const Color border = Color(0xFF232730);
+  static const Color subtleBorder = Color(0x0FFFFFFF); // white @ ~6% alpha
 
   static const Color textPrimary = Color(0xFFF3F4F6);
   static const Color textSecondary = Color(0xFF9CA3AF);
@@ -44,19 +45,45 @@ class AppTheme {
     );
   }
 
-  static BoxDecoration matteCardDecoration({double borderRadius = 16}) {
+  static BoxDecoration matteCardDecoration({double borderRadius = 18}) {
     return BoxDecoration(
       color: AppColors.surface,
       borderRadius: BorderRadius.circular(borderRadius),
-      border: Border.all(color: AppColors.border, width: 1),
+      border: Border.all(
+        color: Colors.white.withValues(alpha: 0.06),
+        width: 1,
+      ),
     );
   }
 
   static BoxDecoration gradientCardDecoration({
     Color accentColor = AppColors.calories,
-    double borderRadius = 16,
+    double borderRadius = 20,
   }) {
-    return matteCardDecoration(borderRadius: borderRadius);
+    return BoxDecoration(
+      borderRadius: BorderRadius.circular(borderRadius),
+      border: Border.all(
+        color: Colors.white.withValues(alpha: 0.075),
+        width: 1,
+      ),
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color.lerp(AppColors.surface, accentColor, 0.065)!,
+          AppColors.surface,
+          const Color(0xFF12141A),
+        ],
+        stops: const [0.0, 0.48, 1.0],
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: accentColor.withValues(alpha: 0.055),
+          blurRadius: 22,
+          offset: const Offset(0, 8),
+        ),
+      ],
+    );
   }
 
   static ThemeData get darkTheme {
@@ -95,8 +122,29 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: AppColors.border, width: 1),
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: Colors.white.withValues(alpha: 0.06),
+            width: 1,
+          ),
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: Colors.white.withValues(alpha: 0.07),
+            width: 1,
+          ),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
