@@ -4,6 +4,7 @@ Kept strictly independent of SQLAlchemy/FastAPI so every rule can be unit-tested
 directly with the Python standard library.
 """
 
+from collections.abc import Awaitable
 from datetime import date, timedelta
 from typing import Any, Callable, Literal, cast
 
@@ -182,3 +183,43 @@ def resolve_frozen_weekly_recap(
         last_checkin_date=last_checkin_date,
     )
     return compute_for_anchor(anchor_date), "anchored_recompute"
+
+
+class CheckinNotFoundError(LookupError):
+    """Raised when a check-in does not exist or does not belong to the requesting user."""
+
+
+async def resolve_checkin_weekly_recap(
+    *,
+    checkin_exists: bool,
+    checkin_user_id: Any | None,
+    requesting_user_id: Any,
+    checkin_date: date | None,
+    checkin_snapshot: Any | None,
+    compute_for_anchor: Callable[[date], Awaitable[WeeklyRecapResult]],
+    persist_snapshot: Callable[[dict[str, Any]], Awaitable[None]],
+) -> tuple[WeeklyRecapResult, Literal["snapshot", "computed_and_frozen"]]:
+    """Resolve the weekly recap for one specific check-in with ownership check and lazy freeze.
+
+    - Raises `CheckinNotFoundError` if the check-in is missing or owned by another user.
+    - Returns the persisted snapshot verbatim if present and valid (zero recomputation).
+    - Otherwise computes the full recap strictly anchored on `checkin_date`, persists it
+      via `persist_snapshot` to freeze it permanently, and returns it.
+    """
+    if (
+        not checkin_exists
+        or checkin_user_id is None
+        or checkin_date is None
+        or str(checkin_user_id) != str(requesting_user_id)
+    ):
+        raise CheckinNotFoundError("Check-in introuvable.")
+
+    if checkin_snapshot is not None:
+        restored = snapshot_dict_to_weekly_recap(checkin_snapshot)
+        if restored is not None:
+            return restored, "snapshot"
+
+    recap = await compute_for_anchor(checkin_date)
+    snapshot_dict = weekly_recap_to_snapshot_dict(recap)
+    await persist_snapshot(snapshot_dict)
+    return recap, "computed_and_frozen"

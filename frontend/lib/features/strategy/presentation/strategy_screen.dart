@@ -144,6 +144,42 @@ class StrategyScreen extends ConsumerWidget {
     );
   }
 
+  Future<WeeklyRecapModel?> _fetchHistoryCheckinRecap(
+    BuildContext context,
+    WidgetRef ref,
+    WeeklyCheckinModel checkin,
+  ) async {
+    try {
+      return await ref
+          .read(strategyRepositoryProvider)
+          .fetchCheckinWeeklyRecap(checkin.id);
+    } catch (e) {
+      if (!context.mounted) return null;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de charger le bilan de ce check-in ($e)'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return null;
+    }
+  }
+
+  Future<void> _showReadOnlyRecap(
+    BuildContext context,
+    StrategyData data,
+    WeeklyRecapModel recap,
+  ) async {
+    if (!context.mounted) return;
+    await openCheckinFlowSheet(
+      context,
+      profile: data.profile,
+      preview: data.preview,
+      readOnlyRecap: true,
+      recapOverride: recap,
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strategyAsync = ref.watch(strategyProvider);
@@ -565,11 +601,6 @@ class StrategyScreen extends ConsumerWidget {
                     ),
                   ),
                 ),
-                const SizedBox(height: 14),
-                FadeSlideIn(
-                  delayMs: 100,
-                  child: WeightTrendAlgorithmCard(profile: data.profile),
-                ),
                 const SizedBox(height: 22),
                 const Text(
                   'Historique des check-ins',
@@ -592,51 +623,31 @@ class StrategyScreen extends ConsumerWidget {
                     ),
                   )
                 else
-                  for (var i = 0; i < data.history.length; i++)
-                    FadeSlideIn(
-                      delayMs: 110 + math.min(i, 3) * 35,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Container(
-                          decoration: AppTheme.matteCardDecoration(),
-                          padding: const EdgeInsets.all(14),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    DateFormat('dd MMM yyyy', 'fr_FR')
-                                        .format(data.history[i].checkinDate),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    'TDEE ${data.history[i].calculatedTdeeKcal.round()} kcal · ${data.history[i].daysLoggedCount} j loggés',
-                                    style: AppTheme.numericStyle(
-                                      fontSize: 12,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Text(
-                                '${data.history[i].newCalorieTarget.round()} kcal',
-                                style: AppTheme.numericStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.calories,
-                                ),
-                              ),
-                            ],
+                  ...() {
+                    final sortedHistory = [...data.history]
+                      ..sort(
+                        (a, b) => b.checkinDate.compareTo(a.checkinDate),
+                      );
+                    return [
+                      for (var i = 0; i < sortedHistory.length; i++)
+                        FadeSlideIn(
+                          delayMs: 110 + math.min(i, 3) * 35,
+                          child: CheckinHistoryRow(
+                            checkin: sortedHistory[i],
+                            onFetchRecap: (item) => _fetchHistoryCheckinRecap(
+                              context,
+                              ref,
+                              item,
+                            ),
+                            onOpenRecap: (recap) => _showReadOnlyRecap(
+                              context,
+                              data,
+                              recap,
+                            ),
                           ),
                         ),
-                      ),
-                    ),
+                    ];
+                  }(),
               ],
             );
           },
@@ -1144,210 +1155,141 @@ class _DiagChip extends StatelessWidget {
   }
 }
 
-class WeightTrendAlgorithmCard extends ConsumerStatefulWidget {
-  const WeightTrendAlgorithmCard({super.key, required this.profile});
+class CheckinHistoryRow extends StatefulWidget {
+  const CheckinHistoryRow({
+    super.key,
+    required this.checkin,
+    required this.onFetchRecap,
+    required this.onOpenRecap,
+  });
 
-  final UserProfileModel profile;
+  final WeeklyCheckinModel checkin;
+  final Future<WeeklyRecapModel?> Function(WeeklyCheckinModel checkin)
+      onFetchRecap;
+  final Future<void> Function(WeeklyRecapModel recap) onOpenRecap;
 
   @override
-  ConsumerState<WeightTrendAlgorithmCard> createState() =>
-      _WeightTrendAlgorithmCardState();
+  State<CheckinHistoryRow> createState() => _CheckinHistoryRowState();
 }
 
-class _WeightTrendAlgorithmCardState
-    extends ConsumerState<WeightTrendAlgorithmCard> {
-  late String _mode;
-  late bool _useGoal;
-  bool _saving = false;
+class _CheckinHistoryRowState extends State<CheckinHistoryRow> {
+  bool _loading = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _mode = widget.profile.weightTrendMode;
-    _useGoal = widget.profile.weightTrendUseGoal;
-  }
-
-  @override
-  void didUpdateWidget(covariant WeightTrendAlgorithmCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!_saving &&
-        (oldWidget.profile.weightTrendMode != widget.profile.weightTrendMode ||
-            oldWidget.profile.weightTrendUseGoal !=
-                widget.profile.weightTrendUseGoal)) {
-      _mode = widget.profile.weightTrendMode;
-      _useGoal = widget.profile.weightTrendUseGoal;
-    }
-  }
-
-  Future<void> _saveSettings({
-    required String newMode,
-    required bool newUseGoal,
-  }) async {
-    final prevMode = _mode;
-    final prevUseGoal = _useGoal;
-    setState(() {
-      _mode = newMode;
-      _useGoal = newUseGoal;
-      _saving = true;
-    });
-
+  Future<void> _handleOpen() async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    WeeklyRecapModel? recap;
     try {
-      await ref.read(profileRepositoryProvider).updateWeightTrendSettings(
-            mode: newMode,
-            useGoal: newUseGoal,
-          );
-      ref.invalidate(profileProvider);
-      ref.invalidate(dashboardProvider);
-      ref.invalidate(fullMetricContextProvider);
-      ref.invalidate(strategyProvider);
-      if (!mounted) return;
-      setState(() => _saving = false);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _mode = prevMode;
-        _useGoal = prevUseGoal;
-        _saving = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Impossible d’enregistrer le réglage ($e)'),
-          backgroundColor: AppColors.error,
-        ),
-      );
+      recap = await widget.onFetchRecap(widget.checkin);
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+    if (recap != null && mounted) {
+      await widget.onOpenRecap(recap);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isV2 = _mode != 'v1';
-    final disableAnim = MediaQuery.disableAnimationsOf(context);
-
-    return Container(
-      decoration: AppTheme.matteCardDecoration(),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: AppColors.weight.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: const Icon(
-                  LucideIcons.trendingDown,
-                  size: 16,
-                  color: AppColors.weight,
-                ),
-              ),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Text(
-                  'Algorithme Tendance de poids',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              ),
-              if (_saving)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: AppColors.weight,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SlidingSegmentedControl(
-            labels: const ['V2 (Recommandé)', 'V1 (Classique)'],
-            selectedIndex: isV2 ? 0 : 1,
-            height: 40,
-            borderRadius: 20,
-            trackColor: AppColors.background,
-            activePillColor: AppColors.weight,
-            activeTextColor: AppColors.background,
-            inactiveTextColor: AppColors.textSecondary,
-            fontSize: 12.5,
-            onChanged: (idx) {
-              if (_saving) return;
-              final nextMode = idx == 0 ? 'v2' : 'v1';
-              if (nextMode != _mode) {
-                _saveSettings(newMode: nextMode, newUseGoal: _useGoal);
-              }
-            },
-          ),
-          const SizedBox(height: 9),
-          Text(
-            isV2
-                ? 'V2 réduit le retard et affine rétroactivement la courbe.'
-                : 'V1 utilise un lissage exponentiel classique (EWMA).',
-            style: const TextStyle(
-              fontSize: 12,
-              color: AppColors.textSecondary,
-              height: 1.35,
-            ),
-          ),
-          AnimatedSize(
-            duration: disableAnim
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: isV2
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.background,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: SwitchListTile.adaptive(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 2,
+    final item = widget.checkin;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        decoration: AppTheme.matteCardDecoration(),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: _loading ? null : _handleOpen,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          DateFormat('dd MMM yyyy', 'fr_FR')
+                              .format(item.checkinDate),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
                           ),
-                          dense: true,
-                          activeTrackColor: AppColors.weight,
-                          title: const Text(
-                            'Intégrer mon objectif au lissage',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'TDEE ${item.calculatedTdeeKcal.round()} kcal · ${item.daysLoggedCount} j loggés',
+                          style: AppTheme.numericStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    '${item.newCalorieTarget.round()} kcal',
+                    style: AppTheme.numericStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.calories,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Tooltip(
+                    message: 'Bilan de la semaine',
+                    child: Semantics(
+                      button: true,
+                      label: 'Bilan de la semaine',
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.10),
+                            width: 1,
+                          ),
+                        ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: _loading ? null : _handleOpen,
+                            child: Center(
+                              child: _loading
+                                  ? SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppColors.calories
+                                            .withValues(alpha: 0.85),
+                                      ),
+                                    )
+                                  : Icon(
+                                      Icons.summarize_outlined,
+                                      size: 18,
+                                      color: AppColors.calories
+                                          .withValues(alpha: 0.88),
+                                    ),
                             ),
                           ),
-                          subtitle: const Text(
-                            'Affine la trajectoire selon ton rythme cible',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                          value: _useGoal,
-                          onChanged: _saving
-                              ? null
-                              : (val) => _saveSettings(
-                                    newMode: _mode,
-                                    newUseGoal: val,
-                                  ),
                         ),
                       ),
                     ),
-                  )
-                : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ],
+        ),
       ),
     );
   }

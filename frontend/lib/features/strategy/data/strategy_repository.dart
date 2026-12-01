@@ -74,6 +74,13 @@ class StrategyRepository {
     return WeeklyRecapModel.fromJson(res.data!);
   }
 
+  Future<WeeklyRecapModel> fetchCheckinWeeklyRecap(String checkinId) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/checkins/$checkinId/weekly-recap',
+    );
+    return WeeklyRecapModel.fromJson(res.data!);
+  }
+
   Future<WeeklyCheckinModel> acceptCheckin() async {
     final res =
         await _dio.post<Map<String, dynamic>>('/api/v1/checkins/accept');

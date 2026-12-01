@@ -1,4 +1,6 @@
 from datetime import date, timedelta
+from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc, func, select
@@ -34,6 +36,8 @@ from app.services.tdee_engine import (
     upsert_target_history,
 )
 from app.services.weekly_recap_snapshot import (
+    CheckinNotFoundError,
+    resolve_checkin_weekly_recap,
     resolve_weekly_recap_anchor_date,
     snapshot_dict_to_weekly_recap,
     weekly_recap_to_snapshot_dict,
@@ -142,6 +146,75 @@ async def get_weekly_recap(
         checkin_date=anchor_date,
         series=series,
     )
+    if last_checkin is not None:
+        last_checkin.weekly_recap_snapshot = weekly_recap_to_snapshot_dict(recap)
+        await db.commit()
+    return _serialize_weekly_recap(recap)
+
+
+@router.get("/{checkin_id}/weekly-recap", response_model=WeeklyRecapResponse)
+async def get_checkin_weekly_recap(
+    checkin_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> WeeklyRecapResponse:
+    """Return the weekly recap for one specific check-in, lazily freezing legacy rows.
+
+    - Checks that the check-in exists and belongs to `current_user` (else 404).
+    - If `checkin.weekly_recap_snapshot` is already persisted and valid, returns it verbatim.
+    - Otherwise (legacy check-in before snapshot persistence), computes the full recap
+      (including `coach_narrative`) strictly anchored on `checkin.checkin_date`
+      (`[anchor_date - 7d, anchor_date - 1d]`, with TDEE and weight-trend series bounded
+      to `anchor_date`), saves it to `checkin.weekly_recap_snapshot` to freeze it
+      permanently, and returns it.
+    """
+    res = await db.execute(
+        select(WeeklyCheckin).where(
+            WeeklyCheckin.id == checkin_id,
+            WeeklyCheckin.user_id == current_user.id,
+        )
+    )
+    checkin = res.scalar_one_or_none()
+
+    async def _compute_for_anchor(anchor_date: date) -> WeeklyRecapResult:
+        profile = await _get_or_create_profile(db, current_user)
+        recap_start = anchor_date - timedelta(days=7)
+        series = await compute_daily_tdee_series(
+            db,
+            profile,
+            start_date=recap_start,
+            end_date=anchor_date,
+        )
+        return await compute_weekly_recap(
+            db,
+            profile,
+            checkin_date=anchor_date,
+            series=series,
+        )
+
+    async def _persist_snapshot(snapshot_dict: dict[str, Any]) -> None:
+        if checkin is not None:
+            checkin.weekly_recap_snapshot = snapshot_dict
+            await db.commit()
+
+    try:
+        recap, _ = await resolve_checkin_weekly_recap(
+            checkin_exists=checkin is not None,
+            checkin_user_id=checkin.user_id if checkin is not None else None,
+            requesting_user_id=current_user.id,
+            checkin_date=checkin.checkin_date if checkin is not None else None,
+            checkin_snapshot=(
+                checkin.weekly_recap_snapshot if checkin is not None else None
+            ),
+            compute_for_anchor=_compute_for_anchor,
+            persist_snapshot=_persist_snapshot,
+        )
+    except CheckinNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Check-in introuvable.",
+        ) from exc
+
     return _serialize_weekly_recap(recap)
 
 

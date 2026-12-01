@@ -9,8 +9,8 @@ import 'package:malvifactor/core/config/chart_preferences_provider.dart';
 import 'package:malvifactor/features/analytics/presentation/widgets/weight_trend_view.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
+import 'package:malvifactor/features/more/presentation/widgets/weight_trend_algorithm_card.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
-import 'package:malvifactor/features/strategy/presentation/strategy_screen.dart';
 
 class _RecordingProfileRepository extends ProfileRepository {
   _RecordingProfileRepository() : super(Dio());

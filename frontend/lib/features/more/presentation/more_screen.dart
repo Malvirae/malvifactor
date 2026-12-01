@@ -14,6 +14,7 @@ import 'package:malvifactor/features/more/presentation/about_updates_screen.dart
 import 'package:malvifactor/features/more/presentation/custom_foods_screen.dart';
 import 'package:malvifactor/features/more/presentation/health_sync_screen.dart';
 import 'package:malvifactor/features/more/presentation/network_server_screen.dart';
+import 'package:malvifactor/features/more/presentation/widgets/weight_trend_algorithm_card.dart';
 import 'package:malvifactor/features/profile/presentation/profile_screen.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/features/recipes/presentation/recipes_list_screen.dart';
@@ -97,7 +98,7 @@ class MoreScreen extends ConsumerWidget {
       body: FutureBuilder<String>(
         future: OtaUpdateService.getCurrentVersion(),
         builder: (context, versionSnap) {
-          final version = versionSnap.data ?? '2.0.2';
+          final version = versionSnap.data ?? '2.0.3';
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(
@@ -267,6 +268,12 @@ class MoreScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+
+              if (profile != null) ...[
+                const SizedBox(height: 18),
+                const _HubSectionLabel('Préférences de suivi'),
+                WeightTrendAlgorithmCard(profile: profile),
+              ],
 
               const SizedBox(height: 18),
               const _HubSectionLabel('Application & Système'),
