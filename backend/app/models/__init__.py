@@ -1,4 +1,4 @@
-from app.models.ai_usage import AiUsageLog
+from app.models.ai_usage import AiDiagnostic, AiUsageLog
 from app.models.food import Food, FoodSource, Recipe, RecipeIngredient
 from app.models.tracking import (
     FoodLog,
@@ -19,6 +19,7 @@ from app.models.user import (
 )
 
 __all__ = [
+    "AiDiagnostic",
     "AiUsageLog",
     "AppSetting",
     "DietStyle",

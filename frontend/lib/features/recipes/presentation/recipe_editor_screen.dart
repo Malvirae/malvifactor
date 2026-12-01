@@ -7,25 +7,26 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
+import 'package:malvifactor/features/ai/presentation/recipe_optimize_sheet.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/barcode_review_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/barcode_scanner_screen.dart';
+import 'package:malvifactor/features/food_logger/presentation/meal_ai_estimate_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
-
-class _DraftIngredient {
-  _DraftIngredient({required this.food, required this.quantityG});
-
-  FoodModel food;
-  double quantityG;
-}
+import 'package:malvifactor/features/recipes/domain/recipe_editor_draft.dart';
 
 class RecipeEditorScreen extends ConsumerStatefulWidget {
-  const RecipeEditorScreen({super.key, this.existingRecipeId});
+  const RecipeEditorScreen({
+    super.key,
+    this.existingRecipeId,
+    this.initialDraft,
+  });
 
   final String? existingRecipeId;
+  final RecipeEditorDraft? initialDraft;
 
   @override
   ConsumerState<RecipeEditorScreen> createState() => _RecipeEditorScreenState();
@@ -38,7 +39,10 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
   final _servingsController = TextEditingController(text: '1');
   final _finalWeightController = TextEditingController();
 
-  final List<_DraftIngredient> _ingredients = [];
+  final List<RecipeDraftIngredient> _ingredients = [];
+  final Set<int> _creatingCustomIndices = <int>{};
+  RecipeDetailModel? _loadedDetail;
+  String? _sourceBanner;
   bool _isShared = true;
   bool _isLoading = false;
   bool _isSaving = false;
@@ -48,7 +52,22 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     super.initState();
     if (widget.existingRecipeId != null) {
       _loadExisting(widget.existingRecipeId!);
+    } else if (widget.initialDraft != null) {
+      _applyInitialDraft(widget.initialDraft!);
     }
+  }
+
+  void _applyInitialDraft(RecipeEditorDraft draft) {
+    _nameController.text = draft.name;
+    _descController.text = draft.description ?? '';
+    _servingsController.text = draft.servingsCount.toStringAsFixed(
+      draft.servingsCount % 1 == 0 ? 0 : 1,
+    );
+    _isShared = draft.isShared;
+    _sourceBanner = draft.sourceBanner;
+    _ingredients
+      ..clear()
+      ..addAll(draft.ingredients);
   }
 
   @override
@@ -65,6 +84,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     try {
       final detail = await ref.read(recipeRepositoryProvider).getRecipe(id);
       if (!mounted) return;
+      _loadedDetail = detail;
       _nameController.text = detail.name;
       _descController.text = detail.description ?? '';
       _servingsController.text = detail.servingsCount.toStringAsFixed(
@@ -75,7 +95,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       _ingredients.clear();
       for (final ing in detail.ingredients) {
         _ingredients.add(
-          _DraftIngredient(
+          RecipeDraftIngredient(
             food: FoodModel(
               id: ing.foodId,
               source: ing.source,
@@ -92,6 +112,9 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
               fiberPer100g: 0,
             ),
             quantityG: ing.quantityG,
+            rawName: ing.foodName,
+            searchQuery: ing.foodName,
+            matchSource: ing.source,
           ),
         );
       }
@@ -121,7 +144,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
   }
 
   Future<void> _addIngredientModal() async {
-    final result = await showModalBottomSheet<_DraftIngredient>(
+    final result = await showModalBottomSheet<RecipeDraftIngredient>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -137,9 +160,91 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     }
   }
 
+  Future<void> _replaceIngredientModal(int index) async {
+    final current = _ingredients[index];
+    final result = await showModalBottomSheet<RecipeDraftIngredient>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => _IngredientPickerSheet(
+        initialQuery: current.initialSearchQuery,
+        initialQuantityG: current.quantityG,
+      ),
+    );
+    if (result != null && result.food != null && mounted) {
+      setState(() {
+        _ingredients[index].food = result.food;
+        _ingredients[index].quantityG = result.quantityG;
+        _ingredients[index].matchSource = result.food!.source;
+      });
+    }
+  }
+
+  Future<void> _createCustomFoodForIngredient(int index) async {
+    if (_creatingCustomIndices.contains(index)) return;
+    final current = _ingredients[index];
+    if (!current.isUnmatched) return;
+
+    setState(() => _creatingCustomIndices.add(index));
+    try {
+      final created = await ref.read(foodRepositoryProvider).createCustomFood(
+            name: current.displayName,
+            kcalPer100g: current.fallbackKcal100g,
+            proteinPer100g: current.fallbackProtein100g,
+            fatPer100g: current.fallbackFat100g,
+            carbsPer100g: current.fallbackCarbs100g,
+          );
+      if (!mounted) return;
+      setState(() {
+        _creatingCustomIndices.remove(index);
+        if (index < _ingredients.length && identical(_ingredients[index], current)) {
+          _ingredients[index].food = created;
+          _ingredients[index].matchSource = 'custom';
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('« ${created.name} » ajouté aux aliments du foyer.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _creatingCustomIndices.remove(index));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de créer l’aliment : $e'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
+  Future<void> _openOptimizer() async {
+    final detail = _loadedDetail;
+    if (detail == null) return;
+    final draft = await showRecipeOptimizeSheet(context, recipe: detail);
+    if (draft == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => RecipeEditorScreen(initialDraft: draft),
+      ),
+    );
+    ref.invalidate(recipesListProvider);
+  }
+
   Future<void> _editIngredientQuantityModal(int index) async {
     final current = _ingredients[index];
-    final updated = await showModalBottomSheet<_DraftIngredient>(
+    if (current.isUnmatched) {
+      await _replaceIngredientModal(index);
+      return;
+    }
+    final updated = await showModalBottomSheet<RecipeDraftIngredient>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -170,6 +275,67 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       return;
     }
 
+    final unmatched = _ingredients.where((e) => e.isUnmatched).toList();
+    if (unmatched.isNotEmpty) {
+      final autoCreate = await showDialog<bool>(
+        context: context,
+        useRootNavigator: true,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: Text(
+            '${unmatched.length} ingrédient${unmatched.length > 1 ? 's' : ''} à vérifier',
+          ),
+          content: Text(
+            'Certains ingrédients importés ne sont pas encore associés à la base. '
+            'Veux-tu les créer automatiquement comme aliments personnalisés du foyer '
+            'avec les macros estimées, ou les vérifier d’abord ?',
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13.5,
+              height: 1.4,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Vérifier'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Créer et enregistrer'),
+            ),
+          ],
+        ),
+      );
+      if (autoCreate != true || !mounted) return;
+
+      setState(() => _isSaving = true);
+      try {
+        final foodRepo = ref.read(foodRepositoryProvider);
+        for (final ing in unmatched) {
+          final created = await foodRepo.createCustomFood(
+            name: ing.displayName,
+            kcalPer100g: ing.fallbackKcal100g,
+            proteinPer100g: ing.fallbackProtein100g,
+            fatPer100g: ing.fallbackFat100g,
+            carbsPer100g: ing.fallbackCarbs100g,
+          );
+          ing.food = created;
+          ing.matchSource = 'custom';
+        }
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erreur lors de la création des aliments : $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+        return;
+      }
+    }
+
     final servings =
         double.tryParse(_servingsController.text.replaceAll(',', '.')) ?? 1.0;
     final finalWeightRaw =
@@ -182,7 +348,8 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
             : null;
 
     final ingredientsPayload = _ingredients
-        .map((e) => {'food_id': e.food.id, 'quantity_g': e.quantityG})
+        .where((e) => e.food != null)
+        .map((e) => {'food_id': e.food!.id, 'quantity_g': e.quantityG})
         .toList();
 
     setState(() => _isSaving = true);
@@ -238,10 +405,10 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     double totalKcal = 0, totalP = 0, totalF = 0, totalC = 0;
     for (final ing in _ingredients) {
       final factor = ing.quantityG / 100.0;
-      totalKcal += ing.food.kcalPer100g * factor;
-      totalP += ing.food.proteinPer100g * factor;
-      totalF += ing.food.fatPer100g * factor;
-      totalC += ing.food.carbsPer100g * factor;
+      totalKcal += ing.effectiveKcal100g * factor;
+      totalP += ing.effectiveProtein100g * factor;
+      totalF += ing.effectiveFat100g * factor;
+      totalC += ing.effectiveCarbs100g * factor;
     }
     final scale100 = effectiveWeight > 0 ? 100.0 / effectiveWeight : 0.0;
     final parsedServings = double.tryParse(
@@ -253,6 +420,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
             ? effectiveWeight / parsedServings
             : 0.0;
     final scaleServing = hasValidServings ? 1.0 / parsedServings : 0.0;
+    final unmatchedCount = _ingredients.where((e) => e.isUnmatched).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -262,6 +430,16 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
               : 'Modifier la recette',
         ),
         actions: [
+          if (widget.existingRecipeId != null && _loadedDetail != null)
+            IconButton(
+              tooltip: 'Optimiser avec l’IA',
+              onPressed: _isSaving ? null : _openOptimizer,
+              icon: const Icon(
+                LucideIcons.sparkles,
+                size: 19,
+                color: kAiAccentCyan,
+              ),
+            ),
           TextButton(
             onPressed: _isSaving ? null : _save,
             child: const Text(
@@ -289,6 +467,55 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                 children: [
+                  if (_sourceBanner != null) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: (unmatchedCount > 0
+                                ? AppColors.warning
+                                : kAiAccentIndigo)
+                            .withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: (unmatchedCount > 0
+                                  ? AppColors.warning
+                                  : kAiAccentIndigo)
+                              .withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            unmatchedCount > 0
+                                ? LucideIcons.circleAlert
+                                : LucideIcons.sparkles,
+                            size: 16,
+                            color: unmatchedCount > 0
+                                ? AppColors.warning
+                                : kAiAccentCyan,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              unmatchedCount > 0
+                                  ? '$_sourceBanner — vérifie ou crée les ingrédients surlignés avant d’enregistrer.'
+                                  : _sourceBanner!,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
+                                height: 1.3,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   Container(
                     decoration: AppTheme.gradientCardDecoration(
                       accentColor: const Color(0xFF22D3EE),
@@ -428,6 +655,36 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
                             ),
                           ],
                         ),
+                        if (widget.existingRecipeId != null &&
+                            _loadedDetail != null) ...[
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: _isSaving ? null : _openOptimizer,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: kAiAccentCyan,
+                                backgroundColor:
+                                    kAiAccentIndigo.withValues(alpha: 0.12),
+                                side: BorderSide(
+                                  color: kAiAccentIndigo.withValues(alpha: 0.45),
+                                ),
+                                minimumSize: const Size.fromHeight(38),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                              ),
+                              icon: const Icon(LucideIcons.sparkles, size: 15),
+                              label: const Text(
+                                'Optimiser cette recette avec l’IA',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -589,8 +846,14 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
                               ),
                             _CompactIngredientRow(
                               ingredient: _ingredients[idx],
+                              showMatchBadge: _sourceBanner != null,
+                              isCreatingCustom:
+                                  _creatingCustomIndices.contains(idx),
                               onTapEdit: () =>
                                   _editIngredientQuantityModal(idx),
+                              onTapReplace: () => _replaceIngredientModal(idx),
+                              onTapCreateCustom: () =>
+                                  _createCustomFoodForIngredient(idx),
                               onDelete: () =>
                                   setState(() => _ingredients.removeAt(idx)),
                             ),
@@ -657,7 +920,13 @@ class _StatPill extends StatelessWidget {
 }
 
 class _IngredientPickerSheet extends ConsumerStatefulWidget {
-  const _IngredientPickerSheet();
+  const _IngredientPickerSheet({
+    this.initialQuery,
+    this.initialQuantityG,
+  });
+
+  final String? initialQuery;
+  final double? initialQuantityG;
 
   @override
   ConsumerState<_IngredientPickerSheet> createState() =>
@@ -679,6 +948,20 @@ class _IngredientPickerSheetState
   bool _loadingOff = false;
   FoodModel? _selectedFood;
   double _draftQtyG = 100.0;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialQuery?.trim();
+    if (initial != null && initial.isNotEmpty) {
+      _searchController.text = initial;
+      if (initial.length >= 2) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _onSearchChanged(initial);
+        });
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -761,7 +1044,10 @@ class _IngredientPickerSheetState
   }
 
   void _selectFood(FoodModel food) {
-    final defaultQty = food.defaultQuantityG;
+    final overrideQty = widget.initialQuantityG;
+    final defaultQty = (overrideQty != null && overrideQty > 0)
+        ? overrideQty
+        : food.defaultQuantityG;
     setState(() {
       _selectedFood = food;
       _draftQtyG = defaultQty > 0 ? defaultQty : 100.0;
@@ -1109,7 +1395,13 @@ class _IngredientPickerSheetState
     void submitAdd() {
       if (_draftQtyG <= 0 || _selectedFood == null) return;
       Navigator.of(context).pop(
-        _DraftIngredient(food: _selectedFood!, quantityG: _draftQtyG),
+        RecipeDraftIngredient(
+          food: _selectedFood!,
+          quantityG: _draftQtyG,
+          rawName: _selectedFood!.name,
+          searchQuery: _selectedFood!.name,
+          matchSource: _selectedFood!.source,
+        ),
       );
     }
 
@@ -1258,23 +1550,210 @@ class _CompactIngredientRow extends StatelessWidget {
   const _CompactIngredientRow({
     required this.ingredient,
     required this.onTapEdit,
+    required this.onTapReplace,
+    required this.onTapCreateCustom,
     required this.onDelete,
+    this.showMatchBadge = false,
+    this.isCreatingCustom = false,
   });
 
-  final _DraftIngredient ingredient;
+  final RecipeDraftIngredient ingredient;
   final VoidCallback onTapEdit;
+  final VoidCallback onTapReplace;
+  final VoidCallback onTapCreateCustom;
   final VoidCallback onDelete;
+  final bool showMatchBadge;
+  final bool isCreatingCustom;
 
   @override
   Widget build(BuildContext context) {
     final food = ingredient.food;
     final factor = ingredient.quantityG / 100.0;
+
+    if (food == null) {
+      return Container(
+        color: AppColors.warning.withValues(alpha: 0.08),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: AppColors.warning.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: AppColors.warning.withValues(alpha: 0.45),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: const Icon(
+                    LucideIcons.circleAlert,
+                    size: 16,
+                    color: AppColors.warning,
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              ingredient.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                                height: 1.15,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.warning.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'À vérifier',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.warning,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: ColoredMacroInlineRow(
+                          kcal: ingredient.effectiveKcal100g * factor,
+                          proteinG: ingredient.effectiveProtein100g * factor,
+                          fatG: ingredient.effectiveFat100g * factor,
+                          carbsG: ingredient.effectiveCarbs100g * factor,
+                          suffix: ' · ${formatGramsText(ingredient.quantityG)} (est.)',
+                          fontSize: 11.5,
+                          macroDecimals: 0,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(4),
+                  constraints: const BoxConstraints(),
+                  tooltip: 'Supprimer',
+                  onPressed: onDelete,
+                  icon: Icon(
+                    Icons.delete_outline,
+                    size: 17,
+                    color: AppColors.error.withValues(alpha: 0.85),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const SizedBox(width: 41),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: isCreatingCustom ? null : onTapReplace,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: kAiAccentCyan,
+                      side: BorderSide(
+                        color: kAiAccentCyan.withValues(alpha: 0.45),
+                      ),
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
+                    icon: const Icon(LucideIcons.search, size: 13),
+                    label: const Text(
+                      'Remplacer',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: isCreatingCustom ? null : onTapCreateCustom,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.warning,
+                      side: BorderSide(
+                        color: AppColors.warning.withValues(alpha: 0.50),
+                      ),
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
+                    icon: isCreatingCustom
+                        ? const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              color: AppColors.warning,
+                            ),
+                          )
+                        : const Icon(LucideIcons.plus, size: 13),
+                    label: const Text(
+                      'Créer perso',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
     final metaSubtitle = buildJournalFoodMetaSubtitle(
       name: food.name,
       brand: food.brand,
       stores: food.stores,
       source: food.source,
     );
+
+    final (badgeLabel, badgeColor) = switch (ingredient.matchSource ?? food.source) {
+      'custom' => ('Foyer', kAiAccentIndigo),
+      'ciqual' => ('Ciqual', AppColors.calories),
+      'off' || 'openfoodfacts' => ('OFF', AppColors.protein),
+      _ => (null, AppColors.textMuted),
+    };
 
     return InkWell(
       onTap: onTapEdit,
@@ -1295,16 +1774,43 @@ class _CompactIngredientRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    food.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                      height: 1.15,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          food.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                            height: 1.15,
+                          ),
+                        ),
+                      ),
+                      if (showMatchBadge && badgeLabel != null) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: badgeColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            badgeLabel,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: badgeColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   if (metaSubtitle != null) ...[
                     const SizedBox(height: 1),
@@ -1373,7 +1879,7 @@ class _CompactIngredientRow extends StatelessWidget {
 class _IngredientQuantityEditSheet extends ConsumerStatefulWidget {
   const _IngredientQuantityEditSheet({required this.ingredient});
 
-  final _DraftIngredient ingredient;
+  final RecipeDraftIngredient ingredient;
 
   @override
   ConsumerState<_IngredientQuantityEditSheet> createState() =>
@@ -1388,7 +1894,7 @@ class _IngredientQuantityEditSheetState
   @override
   void initState() {
     super.initState();
-    _food = widget.ingredient.food;
+    _food = widget.ingredient.food!;
     _draftQtyG = widget.ingredient.quantityG;
   }
 
@@ -1411,7 +1917,15 @@ class _IngredientQuantityEditSheetState
 
     void submit() {
       if (qty <= 0) return;
-      Navigator.of(context).pop(_DraftIngredient(food: _food, quantityG: qty));
+      Navigator.of(context).pop(
+        RecipeDraftIngredient(
+          food: _food,
+          quantityG: qty,
+          rawName: _food.name,
+          searchQuery: _food.name,
+          matchSource: _food.source,
+        ),
+      );
     }
 
     return Padding(

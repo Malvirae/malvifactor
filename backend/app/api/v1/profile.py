@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.timezone import local_today, to_local_date
+from app.models.ai_usage import AiDiagnostic
 from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import FoodLog, TargetHistory, WeeklyCheckin, WeightLog
 from app.models.user import (
@@ -380,6 +381,9 @@ async def reset_user_data(
     )
     await db.execute(
         delete(TargetHistory).where(TargetHistory.user_id == current_user.id)
+    )
+    await db.execute(
+        delete(AiDiagnostic).where(AiDiagnostic.user_id == current_user.id)
     )
     await db.execute(
         delete(Recipe).where(Recipe.created_by_user_id == current_user.id)

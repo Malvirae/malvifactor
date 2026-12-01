@@ -12,6 +12,8 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
+import 'package:malvifactor/features/ai/data/ai_repository.dart';
+import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 
 /// Merge newly dictated words onto existing text with a single separating space
@@ -41,6 +43,7 @@ class MealAiConfirmedItem {
     required this.proteinG,
     required this.fatG,
     required this.carbsG,
+    this.logImmediately = false,
   });
 
   final String name;
@@ -49,6 +52,9 @@ class MealAiConfirmedItem {
   final double proteinG;
   final double fatG;
   final double carbsG;
+
+  /// True for 1-tap `Logger ce plat` from Menu Scanner (logs straight to journal).
+  final bool logImmediately;
 }
 
 Future<MealAiConfirmedItem?> openMealAiEstimateSheet(
@@ -106,9 +112,21 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
   bool _isEstimating = false;
   String? _errorMessage;
 
-  // Step 1 = input, Step 2 = review & edit
+  // Mode: 0 = Estimer un plat, 1 = Scanner un menu 🍽️
+  int _modeIndex = 0;
+
+  // Step 1 = input, Step 2 = review & edit (Estimer un plat)
   int _step = 1;
   MealAiEstimateModel? _baseEstimate;
+
+  // Menu Scanner state
+  final TextEditingController _menuNoteCtrl = TextEditingController();
+  Uint8List? _menuImageBytes;
+  String _menuImageFilename = 'menu.jpg';
+  CancelToken? _menuCancelToken;
+  bool _isScanningMenu = false;
+  String? _menuErrorMessage;
+  MenuScanResponseModel? _menuResult;
 
   // Reference values for proportional weight scaling
   double _refWeightG = 100.0;
@@ -158,6 +176,7 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
   @override
   void dispose() {
     _cancelToken?.cancel('dispose');
+    _menuCancelToken?.cancel('dispose');
     if (_isListening || _speech.isListening) {
       try {
         unawaited(_speech.cancel());
@@ -168,6 +187,7 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
     _micPulseController.dispose();
     _descriptionCtrl.removeListener(_onInputChanged);
     _descriptionCtrl.dispose();
+    _menuNoteCtrl.dispose();
     _nameCtrl.dispose();
     _weightCtrl.dispose();
     _kcalCtrl.dispose();
@@ -640,6 +660,614 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
     );
   }
 
+  Future<void> _pickMenuImage(ImageSource source) async {
+    if (_isScanningMenu) return;
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: source,
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 82,
+      );
+      if (picked == null || !mounted) return;
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _menuImageBytes = bytes;
+        _menuImageFilename = picked.name.isNotEmpty ? picked.name : 'menu.jpg';
+        _menuErrorMessage = null;
+        _menuResult = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _menuErrorMessage = 'Impossible de charger la photo : $e');
+    }
+  }
+
+  Future<void> _runMenuScan() async {
+    final bytes = _menuImageBytes;
+    if (_isScanningMenu || bytes == null) return;
+    FocusScope.of(context).unfocus();
+    final cancelToken = CancelToken();
+    _menuCancelToken = cancelToken;
+
+    setState(() {
+      _isScanningMenu = true;
+      _menuErrorMessage = null;
+    });
+
+    try {
+      final result = await ref.read(aiRepositoryProvider).scanRestaurantMenu(
+            imageBytes: bytes,
+            filename: _menuImageFilename,
+            note: _menuNoteCtrl.text.trim(),
+            cancelToken: cancelToken,
+          );
+      if (!mounted || cancelToken.isCancelled) return;
+      HapticFeedback.lightImpact();
+      setState(() {
+        _isScanningMenu = false;
+        _menuCancelToken = null;
+        _menuResult = result;
+      });
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e) || !mounted) return;
+      final msg = extractAiToolErrorMessage(e);
+      setState(() {
+        _isScanningMenu = false;
+        _menuCancelToken = null;
+        _menuErrorMessage = msg;
+      });
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(msg), backgroundColor: AppColors.error),
+      );
+    } catch (e) {
+      if (cancelToken.isCancelled || !mounted) return;
+      final msg = 'Erreur inattendue : $e';
+      setState(() {
+        _isScanningMenu = false;
+        _menuCancelToken = null;
+        _menuErrorMessage = msg;
+      });
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(msg), backgroundColor: AppColors.error),
+      );
+    }
+  }
+
+  void _logMenuRecommendation(MenuRecommendationModel rec) {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).pop(
+      MealAiConfirmedItem(
+        name: rec.dishName,
+        quantityG: 350.0,
+        kcal: rec.estimatedKcal,
+        proteinG: rec.proteinG,
+        fatG: rec.fatG,
+        carbsG: rec.carbsG,
+        logImmediately: true,
+      ),
+    );
+  }
+
+  Color _fitBadgeColor(String badge) {
+    final lower = badge.toLowerCase();
+    if (lower.contains('idéal') || lower.contains('ideal')) {
+      return AppColors.carbs;
+    }
+    if (lower.contains('bon')) {
+      return AppColors.calories;
+    }
+    return AppColors.warning;
+  }
+
+  Widget _buildMenuScannerBody() {
+    final dash = ref.watch(dashboardProvider).valueOrNull;
+    final dayLogs = dash?.dayLogs;
+    final remKcal = _menuResult?.remainingBudget.remainingKcal ??
+        (dayLogs != null
+            ? (dayLogs.targets.kcal - dayLogs.totals.kcal)
+            : null);
+    final remP = _menuResult?.remainingBudget.remainingProteinG ??
+        (dayLogs != null
+            ? (dayLogs.targets.proteinG - dayLogs.totals.proteinG)
+            : null);
+    final remF = _menuResult?.remainingBudget.remainingFatG ??
+        (dayLogs != null
+            ? (dayLogs.targets.fatG - dayLogs.totals.fatG)
+            : null);
+    final remC = _menuResult?.remainingBudget.remainingCarbsG ??
+        (dayLogs != null
+            ? (dayLogs.targets.carbsG - dayLogs.totals.carbsG)
+            : null);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Remaining budget reminder header
+        if (remKcal != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  LucideIcons.target,
+                  size: 14,
+                  color: AppColors.calories,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: RichText(
+                      text: TextSpan(
+                        style: AppTheme.numericStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textSecondary,
+                        ),
+                        children: [
+                          const TextSpan(text: 'Restant : '),
+                          TextSpan(
+                            text: '${remKcal.round()} kcal',
+                            style: const TextStyle(color: AppColors.calories),
+                          ),
+                          const TextSpan(text: ' · '),
+                          TextSpan(
+                            text: 'P ${(remP ?? 0).round()}g',
+                            style: const TextStyle(color: AppColors.protein),
+                          ),
+                          const TextSpan(text: ' · '),
+                          TextSpan(
+                            text: 'L ${(remF ?? 0).round()}g',
+                            style: const TextStyle(color: AppColors.fat),
+                          ),
+                          const TextSpan(text: ' · '),
+                          TextSpan(
+                            text: 'G ${(remC ?? 0).round()}g',
+                            style: const TextStyle(color: AppColors.carbs),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        const SizedBox(height: 12),
+
+        // Results view if already scanned
+        if (_menuResult != null) ...[
+          Container(
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  kAiAccentIndigo.withValues(alpha: 0.16),
+                  kAiAccentCyan.withValues(alpha: 0.10),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: kAiAccentIndigo.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.auto_awesome,
+                  size: 16,
+                  color: Color(0xFFA5B4FC),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _menuResult!.summary,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.35,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (final rec in _menuResult!.recommendations) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: rec.rank == 1
+                      ? AppColors.carbs.withValues(alpha: 0.45)
+                      : Colors.white.withValues(alpha: 0.07),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: _fitBadgeColor(rec.fitBadge)
+                              .withValues(alpha: 0.18),
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          '#${rec.rank}',
+                          style: AppTheme.numericStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: _fitBadgeColor(rec.fitBadge),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          rec.dishName,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _fitBadgeColor(rec.fitBadge)
+                              .withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: _fitBadgeColor(rec.fitBadge)
+                                .withValues(alpha: 0.45),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Text(
+                          rec.fitBadge,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: _fitBadgeColor(rec.fitBadge),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: RichText(
+                      text: TextSpan(
+                        style: AppTheme.numericStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textSecondary,
+                        ),
+                        children: [
+                          TextSpan(
+                            text: '${rec.estimatedKcal.round()} kcal',
+                            style: const TextStyle(color: AppColors.calories),
+                          ),
+                          const TextSpan(text: '  ·  '),
+                          TextSpan(
+                            text: 'P ${rec.proteinG.round()}g',
+                            style: const TextStyle(color: AppColors.protein),
+                          ),
+                          const TextSpan(text: '  ·  '),
+                          TextSpan(
+                            text: 'L ${rec.fatG.round()}g',
+                            style: const TextStyle(color: AppColors.fat),
+                          ),
+                          const TextSpan(text: '  ·  '),
+                          TextSpan(
+                            text: 'G ${rec.carbsG.round()}g',
+                            style: const TextStyle(color: AppColors.carbs),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    rec.reason,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                      height: 1.35,
+                    ),
+                  ),
+                  if (rec.tip.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Row(
+                        children: [
+                          const Text('💡', style: TextStyle(fontSize: 12)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              rec.tip,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    onPressed: () => _logMenuRecommendation(rec),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: rec.rank == 1
+                          ? AppColors.carbs
+                          : AppColors.calories,
+                      foregroundColor: AppColors.background,
+                      minimumSize: const Size.fromHeight(40),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    icon: const Icon(LucideIcons.plusCircle, size: 16),
+                    label: const Text(
+                      'Logger ce plat',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          TextButton.icon(
+            onPressed: () => setState(() {
+              _menuResult = null;
+              _menuErrorMessage = null;
+            }),
+            icon: const Icon(LucideIcons.camera, size: 15),
+            label: const Text('Scanner une autre carte'),
+          ),
+        ] else ...[
+          // Photo picker & preview
+          if (_menuImageBytes != null) ...[
+            Stack(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.memory(
+                    _menuImageBytes!,
+                    height: 170,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Material(
+                    color: Colors.black.withValues(alpha: 0.65),
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: _isScanningMenu
+                          ? null
+                          : () => setState(() => _menuImageBytes = null),
+                      child: const Padding(
+                        padding: EdgeInsets.all(6),
+                        child: Icon(
+                          LucideIcons.x,
+                          size: 16,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ] else
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _isScanningMenu
+                        ? null
+                        : () => _pickMenuImage(ImageSource.camera),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 52),
+                      side: BorderSide(
+                        color: kAiAccentIndigo.withValues(alpha: 0.45),
+                      ),
+                      foregroundColor: AppColors.textPrimary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                    ),
+                    icon: const Icon(
+                      LucideIcons.camera,
+                      size: 17,
+                      color: kAiAccentIndigo,
+                    ),
+                    label: const Text('Photo de la carte'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _isScanningMenu
+                        ? null
+                        : () => _pickMenuImage(ImageSource.gallery),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 52),
+                      side: const BorderSide(color: AppColors.border),
+                      foregroundColor: AppColors.textPrimary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                    ),
+                    icon: const Icon(
+                      LucideIcons.image,
+                      size: 17,
+                      color: AppColors.calories,
+                    ),
+                    label: const Text('Galerie'),
+                  ),
+                ),
+              ],
+            ),
+
+          const SizedBox(height: 12),
+          TextField(
+            controller: _menuNoteCtrl,
+            enabled: !_isScanningMenu,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              labelText: 'Envie ou contrainte (optionnel)',
+              hintText: 'Ex. : envie de poisson, sans frites, végétarien...',
+            ),
+          ),
+
+          if (_menuErrorMessage != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.error.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: AppColors.error.withValues(alpha: 0.4),
+                ),
+              ),
+              child: Text(
+                _menuErrorMessage!,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 14),
+          if (_isScanningMenu) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: kAiAccentIndigo.withValues(alpha: 0.4),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: kAiAccentIndigo,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Lecture de la carte et calcul du Top 3...',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      _menuCancelToken?.cancel('user_cancelled');
+                      setState(() => _isScanningMenu = false);
+                    },
+                    child: const Text('Annuler'),
+                  ),
+                ],
+              ),
+            ),
+          ] else
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: _menuImageBytes != null ? kAiPrimaryGradient : null,
+                color: _menuImageBytes == null
+                    ? AppColors.surfaceElevated
+                    : null,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: ElevatedButton.icon(
+                onPressed: _menuImageBytes == null ? null : _runMenuScan,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.transparent,
+                  disabledBackgroundColor: Colors.transparent,
+                  shadowColor: Colors.transparent,
+                  foregroundColor: AppColors.background,
+                  disabledForegroundColor: AppColors.textMuted,
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                icon: const Icon(Icons.auto_awesome, size: 17),
+                label: const Text(
+                  'Trouver le Top 3 de la carte',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bottomPadding = computeEdgeToEdgeBottomPadding(
@@ -701,18 +1329,22 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Estimation IA',
-                          style: TextStyle(
+                        Text(
+                          _modeIndex == 0
+                              ? 'Assistant IA ✨'
+                              : 'Scanner de menu 🍽️',
+                          style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
                             color: AppColors.textPrimary,
                           ),
                         ),
                         Text(
-                          _step == 1
-                              ? 'Décrivez votre repas, prenez une photo, ou combinez les deux'
-                              : 'Vérifiez et ajustez librement avant d’ajouter au panier',
+                          _modeIndex == 1
+                              ? 'Photographie la carte, je trouve les 3 meilleurs plats pour ta journée'
+                              : (_step == 1
+                                  ? 'Décrivez votre repas, prenez une photo, ou combinez les deux'
+                                  : 'Vérifiez et ajustez librement avant d’ajouter au panier'),
                           style: const TextStyle(
                             fontSize: 12,
                             color: AppColors.textSecondary,
@@ -726,6 +1358,7 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
                       _cancelToken?.cancel('closed');
+                      _menuCancelToken?.cancel('closed');
                       unawaited(_stopListening());
                       Navigator.of(context).pop();
                     },
@@ -737,8 +1370,30 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              if (_step == 1) _buildStepOne() else _buildStepTwo(),
+              const SizedBox(height: 14),
+              SlidingSegmentedControl(
+                labels: const ['Estimer un plat', 'Scanner un menu 🍽️'],
+                selectedIndex: _modeIndex,
+                height: 40,
+                borderRadius: 20,
+                trackColor: AppColors.background,
+                activePillColor: kAiAccentIndigo,
+                activeTextColor: AppColors.background,
+                onChanged: (idx) {
+                  if (_isEstimating || _isScanningMenu) return;
+                  if (_isListening) {
+                    unawaited(_stopListening());
+                  }
+                  setState(() => _modeIndex = idx);
+                },
+              ),
+              const SizedBox(height: 14),
+              if (_modeIndex == 1)
+                _buildMenuScannerBody()
+              else if (_step == 1)
+                _buildStepOne()
+              else
+                _buildStepTwo(),
             ],
           ),
         ),

@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     admin,
+    ai,
     app_config,
     auth,
     checkins,
@@ -15,6 +16,7 @@ from app.api.v1 import (
 
 api_router = APIRouter()
 api_router.include_router(app_config.router)
+api_router.include_router(ai.router)
 api_router.include_router(auth.router)
 api_router.include_router(admin.router)
 api_router.include_router(profile.router)

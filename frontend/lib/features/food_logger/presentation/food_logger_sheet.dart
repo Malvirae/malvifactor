@@ -10,6 +10,7 @@ import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
 import 'package:malvifactor/core/widgets/pressable_scale.dart';
+import 'package:malvifactor/features/ai/presentation/recipe_import_sheet.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
@@ -25,6 +26,7 @@ import 'package:malvifactor/features/food_logger/providers/food_basket_provider.
 import 'package:malvifactor/features/journal/presentation/journal_screen.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
+import 'package:malvifactor/features/recipes/domain/recipe_editor_draft.dart';
 import 'package:malvifactor/features/recipes/presentation/recipe_editor_screen.dart';
 
 Future<void> openFoodLoggerSheet(
@@ -694,6 +696,44 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
     _searchFocusNode.unfocus();
     final confirmed = await openMealAiEstimateSheet(context);
     if (confirmed == null || !mounted) return;
+    if (confirmed.logImmediately) {
+      try {
+        await ref.read(foodRepositoryProvider).logQuickAdd(
+              loggedDate: widget.targetDate,
+              loggedTime: widget.initialTime ?? TimeOfDay.now(),
+              customName: confirmed.name,
+              quantityG: confirmed.quantityG,
+              kcal: confirmed.kcal,
+              proteinG: confirmed.proteinG,
+              fatG: confirmed.fatG,
+              carbsG: confirmed.carbsG,
+            );
+        ref.invalidate(dashboardProvider);
+        ref.invalidate(
+          journalDayByDateProvider(journalDateKey(widget.targetDate)),
+        );
+        ref.invalidate(journalWeekLoggedDaysProvider);
+        ref.invalidate(fullMetricContextProvider);
+        ref.invalidate(foodSuggestionsProvider);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('« ${confirmed.name} » loggé dans ton journal !'),
+            backgroundColor: AppColors.carbs,
+          ),
+        );
+        Navigator.of(context).pop();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erreur lors de l’ajout au journal : $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+      return;
+    }
     ref.read(foodBasketProvider.notifier).addQuickAdd(
           name: confirmed.name,
           quantityG: confirmed.quantityG,
@@ -1717,17 +1757,46 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   ) {
     return Column(
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const RecipeEditorScreen()),
-              );
-              ref.invalidate(recipesListProvider);
-            },
-            icon: const Icon(LucideIcons.chefHat, size: 16),
-            label: const Text('Nouvelle recette'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 10, 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton.icon(
+                onPressed: () async {
+                  final imported = await showRecipeImportSheet(context);
+                  if (imported == null || !mounted) return;
+                  final draft = recipeImportToEditorDraft(imported);
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => RecipeEditorScreen(initialDraft: draft),
+                    ),
+                  );
+                  ref.invalidate(recipesListProvider);
+                },
+                style: TextButton.styleFrom(
+                  foregroundColor: kAiAccentCyan,
+                ),
+                icon: const Icon(LucideIcons.sparkles, size: 15),
+                label: const Text(
+                  'Importer IA',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(width: 4),
+              TextButton.icon(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const RecipeEditorScreen(),
+                    ),
+                  );
+                  ref.invalidate(recipesListProvider);
+                },
+                icon: const Icon(LucideIcons.chefHat, size: 16),
+                label: const Text('Nouvelle recette'),
+              ),
+            ],
           ),
         ),
         Expanded(

@@ -532,6 +532,12 @@ async def lifespan(_: FastAPI):
         )
         await conn.execute(
             text(
+                "CREATE INDEX IF NOT EXISTS idx_ai_diagnostics_user_created "
+                "ON ai_diagnostics (user_id, created_at DESC);"
+            )
+        )
+        await conn.execute(
+            text(
                 "CREATE INDEX IF NOT EXISTS idx_target_history_user_effective_desc "
                 "ON target_history (user_id, effective_from DESC, created_at DESC);"
             )

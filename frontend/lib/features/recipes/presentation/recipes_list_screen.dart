@@ -5,8 +5,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
+import 'package:malvifactor/features/ai/presentation/recipe_import_sheet.dart';
+import 'package:malvifactor/features/ai/presentation/recipe_optimize_sheet.dart';
+import 'package:malvifactor/features/food_logger/presentation/meal_ai_estimate_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
+import 'package:malvifactor/features/recipes/domain/recipe_editor_draft.dart';
 import 'package:malvifactor/features/recipes/presentation/recipe_editor_screen.dart';
 
 class RecipesListScreen extends ConsumerWidget {
@@ -16,13 +20,47 @@ class RecipesListScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref, {
     String? recipeId,
+    RecipeEditorDraft? initialDraft,
   }) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => RecipeEditorScreen(existingRecipeId: recipeId),
+        builder: (_) => RecipeEditorScreen(
+          existingRecipeId: recipeId,
+          initialDraft: initialDraft,
+        ),
       ),
     );
     ref.invalidate(recipesListProvider);
+  }
+
+  Future<void> _openAiImport(BuildContext context, WidgetRef ref) async {
+    final imported = await showRecipeImportSheet(context);
+    if (imported == null || !context.mounted) return;
+    final draft = recipeImportToEditorDraft(imported);
+    await _openEditor(context, ref, initialDraft: draft);
+  }
+
+  Future<void> _openAiOptimizer(
+    BuildContext context,
+    WidgetRef ref,
+    RecipeSummaryModel recipe,
+  ) async {
+    try {
+      final detail =
+          await ref.read(recipeRepositoryProvider).getRecipe(recipe.id);
+      if (!context.mounted) return;
+      final draft = await showRecipeOptimizeSheet(context, recipe: detail);
+      if (draft == null || !context.mounted) return;
+      await _openEditor(context, ref, initialDraft: draft);
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de charger la recette : $e'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
   }
 
   Future<void> _confirmDelete(
@@ -67,6 +105,15 @@ class RecipesListScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Recettes partagées'),
         actions: [
+          IconButton(
+            tooltip: 'Importer avec l’IA',
+            onPressed: () => _openAiImport(context, ref),
+            icon: const Icon(
+              LucideIcons.sparkles,
+              size: 19,
+              color: kAiAccentCyan,
+            ),
+          ),
           IconButton(
             tooltip: 'Nouvelle recette',
             onPressed: () => _openEditor(context, ref),
@@ -118,10 +165,33 @@ class RecipesListScreen extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    ElevatedButton.icon(
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: kAiPrimaryGradient,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: ElevatedButton.icon(
+                        onPressed: () => _openAiImport(context, ref),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          shadowColor: Colors.transparent,
+                          foregroundColor: AppColors.background,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(LucideIcons.sparkles, size: 17),
+                        label: const Text(
+                          'Importer avec l’IA',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
                       onPressed: () => _openEditor(context, ref),
                       icon: const Icon(LucideIcons.plus),
-                      label: const Text('Créer une recette'),
+                      label: const Text('Créer manuellement'),
                     ),
                   ],
                 ),
@@ -132,6 +202,68 @@ class RecipesListScreen extends ConsumerWidget {
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
             children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: InkWell(
+                  onTap: () => _openAiImport(context, ref),
+                  borderRadius: BorderRadius.circular(13),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 13,
+                      vertical: 11,
+                    ),
+                    decoration: AppTheme.gradientCardDecoration(
+                      accentColor: kAiAccentIndigo,
+                      borderRadius: 13,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            gradient: kAiPrimaryGradient,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: const Icon(
+                            LucideIcons.sparkles,
+                            size: 15,
+                            color: AppColors.background,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Importer avec l’IA ✨',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                'Texte, liste ou photo → ingrédients Ciqual / Foyer',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          LucideIcons.chevronRight,
+                          size: 17,
+                          color: kAiAccentCyan,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
               Container(
                 decoration: BoxDecoration(
                   color: AppColors.surface,
@@ -267,6 +399,22 @@ class RecipesListScreen extends ConsumerWidget {
                                     ),
                                   ),
                                   const SizedBox(width: 4),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints.tightFor(
+                                      width: 32,
+                                      height: 32,
+                                    ),
+                                    tooltip: 'Optimiser avec l’IA',
+                                    icon: const Icon(
+                                      LucideIcons.sparkles,
+                                      size: 16,
+                                      color: kAiAccentCyan,
+                                    ),
+                                    onPressed: () =>
+                                        _openAiOptimizer(context, ref, recipe),
+                                  ),
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
                                     padding: EdgeInsets.zero,
