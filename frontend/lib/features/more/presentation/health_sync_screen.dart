@@ -25,6 +25,7 @@ class HealthSyncScreen extends ConsumerWidget {
     var isResetting = false;
     await showDialog<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
           backgroundColor: AppColors.surface,

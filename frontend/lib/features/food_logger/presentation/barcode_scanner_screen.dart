@@ -296,6 +296,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
 
     final entered = await showDialog<String>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: Text(isCorrection ? 'Corriger le code-barres' : 'Saisir un code'),
@@ -541,6 +542,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     // Strictly close the dialog by returning an enum — NEVER push routes inside dialog callbacks.
     final action = await showDialog<UnknownBarcodeAction>(
       context: context,
+      useRootNavigator: true,
       barrierDismissible: true,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.surface,

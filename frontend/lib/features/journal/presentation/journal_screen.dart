@@ -378,6 +378,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
     final selectedDates = await showDialog<Set<DateTime>>(
       context: context,
+      useRootNavigator: true,
       builder: (_) => _MultiDatePickerDialog(initialMonth: currentDate),
     );
     if (selectedDates == null || selectedDates.isEmpty || !mounted) return;
@@ -421,6 +422,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     final count = _selectedIds.length;
     final confirm = await showDialog<bool>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Supprimer la sélection ?'),
@@ -466,6 +468,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
   ) async {
     final targetDate = await showDatePicker(
       context: context,
+      useRootNavigator: true,
       initialDate: journalAddDays(sourceDate, 1),
       firstDate: DateTime(2020),
       lastDate: DateTime(2035),
@@ -578,7 +581,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
     final updated = await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -723,6 +728,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                         onTap: () async {
                           final picked = await showTimePicker(
                             context: ctx,
+                            useRootNavigator: true,
                             initialTime: selectedTime,
                           );
                           if (picked != null) {
@@ -1082,6 +1088,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             onPressed: () async {
               final picked = await showDatePicker(
                 context: context,
+                useRootNavigator: true,
                 initialDate: selectedDayOnly,
                 firstDate: DateTime(2020),
                 lastDate: DateTime(2035),

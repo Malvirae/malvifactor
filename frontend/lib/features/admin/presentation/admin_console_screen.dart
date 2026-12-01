@@ -64,6 +64,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
 
     await showDialog<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: Row(
@@ -468,6 +469,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
 
     final confirmed = await showDialog<int>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: AppColors.surface,
@@ -523,6 +525,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
 
     final newPwd = await showDialog<String>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: AppColors.surface,
@@ -627,6 +630,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
   Future<void> _confirmDeleteUser(AdminUserModel user) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Supprimer ce compte ?'),
@@ -666,6 +670,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final result = await showDialog<String>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: Text(
@@ -717,6 +722,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
   Future<void> _confirmDeleteHousehold(AdminHouseholdModel hh) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Supprimer ce foyer ?'),

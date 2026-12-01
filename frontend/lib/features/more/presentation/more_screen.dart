@@ -42,6 +42,7 @@ class MoreScreen extends ConsumerWidget {
   Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Se déconnecter ?'),
@@ -96,7 +97,7 @@ class MoreScreen extends ConsumerWidget {
       body: FutureBuilder<String>(
         future: OtaUpdateService.getCurrentVersion(),
         builder: (context, versionSnap) {
-          final version = versionSnap.data ?? '1.12.1';
+          final version = versionSnap.data ?? '1.12.2';
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(

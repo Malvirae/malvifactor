@@ -44,6 +44,7 @@ class _AboutUpdatesScreenState extends ConsumerState<AboutUpdatesScreen> {
 
     await showDialog<void>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           backgroundColor: AppColors.surface,

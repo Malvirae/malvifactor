@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:malvifactor/features/journal/presentation/journal_screen.dart';
+import 'package:malvifactor/shared/widgets/habit_day_detail_sheet.dart';
 import 'package:malvifactor/shared/widgets/main_shell.dart';
 
 void main() {
+  setUpAll(() async {
+    await initializeDateFormatting('fr_FR');
+  });
   group('Dashboard living header helpers', () {
     test('formatFrenchDashboardDate formats local dates in French', () {
       expect(
@@ -353,6 +358,80 @@ void main() {
 
       expect(find.text('Maintenant'), findsNothing);
       expect(find.text('Poulet rôti'), findsOneWidget);
+    });
+  });
+
+  group('Root navigator modal z-order over shell chrome', () {
+    testWidgets(
+        'showWeightHabitDetailSheet opened from nested branch Navigator renders above floating search bar & dome',
+        (tester) async {
+      var floatingSearchTapped = false;
+      final sampleWeight = WeightEntryModel(
+        id: 'w-1',
+        measuredAt: DateTime(2026, 12, 1, 8, 0),
+        weightKg: 72.4,
+        trendWeightKg: 72.2,
+        source: 'manual',
+      );
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            viewPadding: EdgeInsets.only(bottom: 24),
+          ),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  // Simulated nested StatefulShellBranch Navigator
+                  Positioned.fill(
+                    child: Navigator(
+                      onGenerateRoute: (_) => MaterialPageRoute<void>(
+                        builder: (branchCtx) => Center(
+                          child: ElevatedButton(
+                            onPressed: () => showWeightHabitDetailSheet(
+                              branchCtx,
+                              date: DateTime(2026, 12, 1),
+                              entry: sampleWeight,
+                            ),
+                            child: const Text('Ouvrir détail pesée'),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Simulated MainShell floating search bar sitting over the branch Navigator
+                  Positioned(
+                    left: 14,
+                    right: 14,
+                    bottom: 106,
+                    child: FloatingGlassSearchBar(
+                      onTapSearch: () => floatingSearchTapped = true,
+                      onTapScanner: () {},
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Ouvrir détail pesée'));
+      await tester.pumpAndSettle();
+
+      // Sheet content is rendered above the floating search bar on the root Navigator.
+      expect(find.text('Pesée enregistrée'), findsOneWidget);
+      expect(find.text('72.4 kg'), findsOneWidget);
+
+      // Tapping at the coordinates where the floating search bar sits underneath
+      // MUST NOT reach the floating search bar (blocked by root-navigator sheet).
+      final searchBarCenter =
+          tester.getCenter(find.byType(FloatingGlassSearchBar));
+      await tester.tapAt(searchBarCenter);
+      await tester.pumpAndSettle();
+      expect(floatingSearchTapped, isFalse);
     });
   });
 }

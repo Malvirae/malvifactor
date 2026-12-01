@@ -19,7 +19,8 @@ class BarcodeInputField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
 
   Future<void> _scanBarcode(BuildContext context) async {
-    final scanned = await Navigator.of(context).push<String>(
+    final scanned =
+        await Navigator.of(context, rootNavigator: true).push<String>(
       MaterialPageRoute(
         builder: (_) => const BarcodeScannerScreen(returnRawCodeOnly: true),
       ),

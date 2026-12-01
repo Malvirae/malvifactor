@@ -769,7 +769,8 @@ class _IngredientPickerSheetState
   }
 
   Future<void> _openBarcodeScanner() async {
-    final scanResult = await Navigator.of(context).push<BarcodeScanResult>(
+    final scanResult = await Navigator.of(context, rootNavigator: true)
+        .push<BarcodeScanResult>(
       MaterialPageRoute(builder: (_) => const BarcodeScannerScreen()),
     );
     if (scanResult == null || !mounted) return;
@@ -781,7 +782,9 @@ class _IngredientPickerSheetState
 
     final reviewed = await showModalBottomSheet<FoodModel>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
@@ -812,8 +815,8 @@ class _IngredientPickerSheetState
             16,
             computeEdgeToEdgeBottomPadding(
               context,
-              closedExtra: 14,
-              minClosedPadding: 24,
+              closedExtra: 16,
+              minClosedPadding: 26,
               keyboardExtra: 12,
             ),
           ),

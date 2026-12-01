@@ -110,6 +110,7 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
   Future<void> _pickTime() async {
     final picked = await showTimePicker(
       context: context,
+      useRootNavigator: true,
       initialTime: _selectedTime,
     );
     if (picked != null) {
@@ -196,7 +197,8 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
           keyboardExtra: 14,
         ),
       ),
-      child: Column(
+      child: SingleChildScrollView(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -349,6 +351,7 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
             ],
           ),
         ],
+      ),
       ),
     );
   }

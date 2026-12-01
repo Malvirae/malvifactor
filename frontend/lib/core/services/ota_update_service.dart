@@ -153,6 +153,7 @@ class OtaUpdateService {
 
       await showDialog<void>(
         context: context,
+        useRootNavigator: true,
         barrierDismissible: false,
         builder: (_) => _OtaUpdateDialog(release: release),
       );

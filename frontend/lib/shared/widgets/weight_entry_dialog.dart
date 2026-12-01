@@ -15,6 +15,7 @@ Future<void> showManualWeightDialog(
 
   final saved = await showDialog<bool>(
     context: context,
+    useRootNavigator: true,
     builder: (ctx) => AlertDialog(
       backgroundColor: AppColors.surface,
       title: const Text('Ajouter une pesée'),

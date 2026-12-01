@@ -71,6 +71,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Future<void> _pickBirthDate() async {
     final picked = await showDatePicker(
       context: context,
+      useRootNavigator: true,
       initialDate: _birthDate,
       firstDate: DateTime(1930),
       lastDate: DateTime.now().subtract(const Duration(days: 365 * 14)),

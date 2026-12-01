@@ -67,6 +67,7 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
 
     final saved = await showDialog<bool>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: AppColors.surface,
@@ -347,6 +348,7 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
   Future<void> _confirmAndDelete(FoodModel food) async {
     final confirm = await showDialog<bool>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Supprimer cet aliment ?'),

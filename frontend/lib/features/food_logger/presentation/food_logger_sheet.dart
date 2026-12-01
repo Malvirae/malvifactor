@@ -273,6 +273,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
     }
     final confirm = await showDialog<bool>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Vider le panier en cours ?'),
@@ -305,6 +306,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   Future<void> _pickTargetHour(int currentHour) async {
     final picked = await showDialog<int>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Heure du repas'),
@@ -361,7 +363,8 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   Future<void> _openBarcodeScanner() async {
     _suppressInitialAutoFocus = true;
     _searchFocusNode.unfocus();
-    final scanResult = await Navigator.of(context).push<BarcodeScanResult>(
+    final scanResult = await Navigator.of(context, rootNavigator: true)
+        .push<BarcodeScanResult>(
       MaterialPageRoute(builder: (_) => const BarcodeScannerScreen()),
     );
     if (scanResult == null || !mounted) return;
@@ -377,7 +380,9 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
 
     final reviewed = await showModalBottomSheet<FoodModel>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
@@ -402,7 +407,9 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
     final basketHour = ref.read(foodBasketProvider).targetHour;
     final outcome = await showModalBottomSheet<QuantitySheetOutcome>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
@@ -439,6 +446,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
 
     final created = await showDialog<FoodModel>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: AppColors.surface,
@@ -711,7 +719,9 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
 
     final newQty = await showModalBottomSheet<double>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -727,11 +737,12 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
               computeEdgeToEdgeBottomPadding(
                 ctx,
                 closedExtra: 16,
-                minClosedPadding: 24,
+                minClosedPadding: 26,
                 keyboardExtra: 14,
               ),
             ),
-            child: Column(
+            child: SingleChildScrollView(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -817,6 +828,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                   child: const Text('Valider'),
                 ),
               ],
+            ),
             ),
           );
         },
@@ -1236,8 +1248,8 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                   14,
                   computeEdgeToEdgeBottomPadding(
                     context,
-                    closedExtra: 14,
-                    minClosedPadding: 24,
+                    closedExtra: 16,
+                    minClosedPadding: 26,
                     keyboardExtra: 10,
                   ),
                 ),
