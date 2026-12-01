@@ -3,25 +3,19 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/admin/data/admin_repository.dart';
+import 'package:malvifactor/features/admin/data/backup_saver.dart';
+import 'package:malvifactor/features/admin/presentation/admin_ai_logs_sheet.dart';
+import 'package:malvifactor/features/admin/presentation/admin_formatters.dart';
+import 'package:malvifactor/features/admin/presentation/admin_user_editor_sheet.dart';
 import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 
 const Color _kAdminAccent = Color(0xFF818CF8);
-
-String _generateReadablePassword() {
-  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
-  const digits = '23456789';
-  final rng = math.Random.secure();
-  String pick(String pool, int count) =>
-      List.generate(count, (_) => pool[rng.nextInt(pool.length)]).join();
-  return '${pick(letters, 4)}-${pick(digits, 4)}-${pick(letters, 2)}';
-}
 
 class AdminConsoleScreen extends ConsumerStatefulWidget {
   const AdminConsoleScreen({super.key});
@@ -31,10 +25,35 @@ class AdminConsoleScreen extends ConsumerStatefulWidget {
 }
 
 class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
-  bool _togglingRegistration = false;
+  final TextEditingController _userLimitCtrl = TextEditingController();
+  final TextEditingController _globalLimitCtrl = TextEditingController();
+  final TextEditingController _bannerCtrl = TextEditingController();
+
+  bool _settingsHydrated = false;
+  bool _savingSettings = false;
+  bool _downloadingBackup = false;
+  bool _purgingLogs = false;
+
+  @override
+  void dispose() {
+    _userLimitCtrl.dispose();
+    _globalLimitCtrl.dispose();
+    _bannerCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncSystemControllers(AdminSettingsModel s, {bool force = false}) {
+    if (_settingsHydrated && !force) return;
+    _settingsHydrated = true;
+    _userLimitCtrl.text = s.aiDailyLimitDefault.toString();
+    _globalLimitCtrl.text = s.aiGlobalDailyLimit.toString();
+    _bannerCtrl.text = s.maintenanceBanner;
+  }
 
   Future<void> _refresh() async {
-    final _ = await ref.refresh(adminOverviewProvider.future);
+    final overview = await ref.refresh(adminOverviewProvider.future);
+    _syncSystemControllers(overview.settings, force: true);
+    ref.invalidate(appConfigProvider);
     await ref.read(authProvider.notifier).refreshCurrentUser();
     await ref.read(profileProvider.notifier).load(silent: true);
   }
@@ -78,7 +97,10 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
             Expanded(
               child: Text(
                 title,
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
           ],
@@ -124,7 +146,8 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
     final usernameCtrl = TextEditingController();
     final displayCtrl = TextEditingController();
     final emailCtrl = TextEditingController();
-    final passwordCtrl = TextEditingController(text: _generateReadablePassword());
+    final passwordCtrl =
+        TextEditingController(text: generateReadableAdminPassword());
     final newHouseholdCtrl = TextEditingController();
 
     var obscure = false;
@@ -135,7 +158,8 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
     var submitting = false;
     String? inlineError;
 
-    final created = await showModalBottomSheet<({AdminUserModel user, String password})>(
+    final created =
+        await showModalBottomSheet<({AdminUserModel user, String password})>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -158,296 +182,300 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                 keyboardExtra: 14,
               ),
             ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: AppColors.border,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.border,
+                      borderRadius: BorderRadius.circular(999),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Créer un utilisateur',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Créer un utilisateur',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Le compte démarrera directement sur l’onboarding à sa première connexion.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Le compte démarrera directement sur l’onboarding à sa première connexion.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                    ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: usernameCtrl,
+                  enabled: !submitting,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Identifiant / nom d’utilisateur *',
+                    hintText: 'ex. maman',
                   ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: usernameCtrl,
-                    enabled: !submitting,
-                    textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(
-                      labelText: 'Identifiant / nom d’utilisateur *',
-                      hintText: 'ex. maman',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: displayCtrl,
-                          enabled: !submitting,
-                          textCapitalization: TextCapitalization.words,
-                          textInputAction: TextInputAction.next,
-                          decoration: const InputDecoration(
-                            labelText: 'Prénom (optionnel)',
-                          ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: displayCtrl,
+                        enabled: !submitting,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                          labelText: 'Prénom (optionnel)',
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: emailCtrl,
-                          enabled: !submitting,
-                          keyboardType: TextInputType.emailAddress,
-                          textInputAction: TextInputAction.next,
-                          decoration: const InputDecoration(
-                            labelText: 'Email (optionnel)',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: passwordCtrl,
-                          enabled: !submitting,
-                          obscureText: obscure,
-                          decoration: InputDecoration(
-                            labelText: 'Mot de passe *',
-                            suffixIcon: IconButton(
-                              tooltip: obscure ? 'Afficher' : 'Masquer',
-                              onPressed: () =>
-                                  setModalState(() => obscure = !obscure),
-                              icon: Icon(
-                                obscure
-                                    ? Icons.visibility_outlined
-                                    : Icons.visibility_off_outlined,
-                                size: 18,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: submitting
-                            ? null
-                            : () {
-                                setModalState(() {
-                                  passwordCtrl.text =
-                                      _generateReadablePassword();
-                                });
-                              },
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 48),
-                          side: const BorderSide(color: AppColors.border),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        icon: const Icon(LucideIcons.dices, size: 16),
-                        label: const Text('Générer'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Foyer (cloisonnement recettes & aliments perso)',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textSecondary,
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  SegmentedButton<bool>(
-                    showSelectedIcon: false,
-                    segments: [
-                      ButtonSegment<bool>(
-                        value: false,
-                        enabled: households.isNotEmpty,
-                        label: const Text('Foyer existant'),
-                      ),
-                      const ButtonSegment<bool>(
-                        value: true,
-                        label: Text('+ Nouveau foyer isolé'),
-                      ),
-                    ],
-                    selected: {createNewHousehold},
-                    onSelectionChanged: submitting
-                        ? null
-                        : (sel) => setModalState(
-                              () => createNewHousehold = sel.first,
-                            ),
-                  ),
-                  const SizedBox(height: 10),
-                  if (!createNewHousehold && households.isNotEmpty)
-                    DropdownButtonFormField<int>(
-                      initialValue: selectedHouseholdId,
-                      dropdownColor: AppColors.surfaceElevated,
-                      decoration: const InputDecoration(
-                        labelText: 'Choisir un foyer',
-                      ),
-                      items: households
-                          .map(
-                            (h) => DropdownMenuItem<int>(
-                              value: h.id,
-                              child: Text(
-                                '${h.name} (${h.memberCount} membre${h.memberCount > 1 ? 's' : ''})',
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: submitting
-                          ? null
-                          : (val) =>
-                              setModalState(() => selectedHouseholdId = val),
-                    )
-                  else
-                    TextField(
-                      controller: newHouseholdCtrl,
-                      enabled: !submitting,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: const InputDecoration(
-                        labelText: 'Nom du nouveau foyer isolé *',
-                        hintText: 'Ex. : Foyer Maman',
-                      ),
-                    ),
-                  const SizedBox(height: 8),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      'Droits administrateur',
-                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Donne accès à la Console Admin',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                    value: isAdminFlag,
-                    onChanged: submitting
-                        ? null
-                        : (val) => setModalState(() => isAdminFlag = val),
-                  ),
-                  if (inlineError != null) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: AppColors.error.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: AppColors.error.withValues(alpha: 0.4),
-                        ),
-                      ),
-                      child: Text(
-                        inlineError!,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textPrimary,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: emailCtrl,
+                        enabled: !submitting,
+                        keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                          labelText: 'Email (optionnel)',
                         ),
                       ),
                     ),
                   ],
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: submitting
-                        ? null
-                        : () async {
-                            final u = usernameCtrl.text.trim();
-                            final pwd = passwordCtrl.text;
-                            final newHh = newHouseholdCtrl.text.trim();
-                            if (u.length < 2) {
-                              setModalState(
-                                () => inlineError =
-                                    'Identifiant requis (minimum 2 caractères).',
-                              );
-                              return;
-                            }
-                            if (pwd.length < 6) {
-                              setModalState(
-                                () => inlineError =
-                                    'Mot de passe trop court (minimum 6 caractères).',
-                              );
-                              return;
-                            }
-                            if (createNewHousehold && newHh.isEmpty) {
-                              setModalState(
-                                () => inlineError =
-                                    'Indiquez le nom du nouveau foyer isolé.',
-                              );
-                              return;
-                            }
-                            setModalState(() {
-                              submitting = true;
-                              inlineError = null;
-                            });
-                            try {
-                              final createdUser = await ref
-                                  .read(adminRepositoryProvider)
-                                  .createUser(
-                                    username: u,
-                                    email: emailCtrl.text.trim(),
-                                    displayName: displayCtrl.text.trim(),
-                                    password: pwd,
-                                    householdId: createNewHousehold
-                                        ? null
-                                        : selectedHouseholdId,
-                                    newHouseholdName:
-                                        createNewHousehold ? newHh : null,
-                                    isAdmin: isAdminFlag,
-                                  );
-                              if (!ctx.mounted) return;
-                              Navigator.of(ctx).pop(
-                                (user: createdUser, password: pwd),
-                              );
-                            } catch (e) {
-                              if (!ctx.mounted) return;
-                              setModalState(() {
-                                submitting = false;
-                                inlineError = extractAdminErrorMessage(e);
-                              });
-                            }
-                          },
-                    child: submitting
-                        ? const SizedBox(
-                            height: 18,
-                            width: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AppColors.background,
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: passwordCtrl,
+                        enabled: !submitting,
+                        obscureText: obscure,
+                        decoration: InputDecoration(
+                          labelText: 'Mot de passe *',
+                          suffixIcon: IconButton(
+                            tooltip: obscure ? 'Afficher' : 'Masquer',
+                            onPressed: () =>
+                                setModalState(() => obscure = !obscure),
+                            icon: Icon(
+                              obscure
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                              size: 18,
                             ),
-                          )
-                        : const Text('Créer le compte'),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: submitting
+                          ? null
+                          : () {
+                              setModalState(() {
+                                passwordCtrl.text =
+                                    generateReadableAdminPassword();
+                              });
+                            },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        side: const BorderSide(color: AppColors.border),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: const Icon(LucideIcons.dices, size: 16),
+                      label: const Text('Générer'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Foyer (cloisonnement recettes & aliments perso)',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SlidingSegmentedControl(
+                  labels: const ['Foyer existant', '+ Nouveau foyer'],
+                  selectedIndex: createNewHousehold ? 1 : 0,
+                  activePillColor: _kAdminAccent,
+                  activeTextColor: AppColors.background,
+                  trackColor: AppColors.background,
+                  onChanged: (idx) {
+                    if (submitting) return;
+                    if (idx == 0 && households.isEmpty) return;
+                    setModalState(() => createNewHousehold = idx == 1);
+                  },
+                ),
+                const SizedBox(height: 10),
+                if (!createNewHousehold && households.isNotEmpty)
+                  DropdownButtonFormField<int>(
+                    initialValue: selectedHouseholdId,
+                    dropdownColor: AppColors.surfaceElevated,
+                    decoration: const InputDecoration(
+                      labelText: 'Choisir un foyer',
+                    ),
+                    items: households
+                        .map(
+                          (h) => DropdownMenuItem<int>(
+                            value: h.id,
+                            child: Text(
+                              '${h.name} (${h.membersCount} membre${h.membersCount > 1 ? 's' : ''})',
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: submitting
+                        ? null
+                        : (val) =>
+                            setModalState(() => selectedHouseholdId = val),
+                  )
+                else
+                  TextField(
+                    controller: newHouseholdCtrl,
+                    enabled: !submitting,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(
+                      labelText: 'Nom du nouveau foyer isolé *',
+                      hintText: 'Ex. : Foyer Maman',
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: _kAdminAccent,
+                  title: const Text(
+                    'Droits administrateur',
+                    style:
+                        TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Donne accès à la Console Admin',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                  value: isAdminFlag,
+                  onChanged: submitting
+                      ? null
+                      : (val) => setModalState(() => isAdminFlag = val),
+                ),
+                if (inlineError != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppColors.error.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Text(
+                      inlineError!,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
                   ),
                 ],
-              ),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _kAdminAccent,
+                    foregroundColor: AppColors.background,
+                  ),
+                  onPressed: submitting
+                      ? null
+                      : () async {
+                          final u = usernameCtrl.text.trim();
+                          final pwd = passwordCtrl.text;
+                          final newHh = newHouseholdCtrl.text.trim();
+                          if (u.length < 2) {
+                            setModalState(
+                              () => inlineError =
+                                  'Identifiant requis (minimum 2 caractères).',
+                            );
+                            return;
+                          }
+                          if (pwd.length < 6) {
+                            setModalState(
+                              () => inlineError =
+                                  'Mot de passe trop court (minimum 6 caractères).',
+                            );
+                            return;
+                          }
+                          if (createNewHousehold && newHh.isEmpty) {
+                            setModalState(
+                              () => inlineError =
+                                  'Indiquez le nom du nouveau foyer isolé.',
+                            );
+                            return;
+                          }
+                          setModalState(() {
+                            submitting = true;
+                            inlineError = null;
+                          });
+                          try {
+                            final createdUser = await ref
+                                .read(adminRepositoryProvider)
+                                .createUser(
+                                  username: u,
+                                  email: emailCtrl.text.trim(),
+                                  displayName: displayCtrl.text.trim(),
+                                  password: pwd,
+                                  householdId: createNewHousehold
+                                      ? null
+                                      : selectedHouseholdId,
+                                  newHouseholdName:
+                                      createNewHousehold ? newHh : null,
+                                  isAdmin: isAdminFlag,
+                                );
+                            if (!ctx.mounted) return;
+                            Navigator.of(ctx).pop(
+                              (user: createdUser, password: pwd),
+                            );
+                          } catch (e) {
+                            if (!ctx.mounted) return;
+                            setModalState(() {
+                              submitting = false;
+                              inlineError = extractAdminErrorMessage(e);
+                            });
+                          }
+                        },
+                  child: submitting
+                      ? const SizedBox(
+                          height: 18,
+                          width: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.background,
+                          ),
+                        )
+                      : const Text('Créer le compte'),
+                ),
+              ],
+            ),
           );
         },
       ),
     );
+
+    usernameCtrl.dispose();
+    displayCtrl.dispose();
+    emailCtrl.dispose();
+    passwordCtrl.dispose();
+    newHouseholdCtrl.dispose();
 
     if (created != null && mounted) {
       ref.invalidate(adminOverviewProvider);
@@ -460,207 +488,24 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
     }
   }
 
-  Future<void> _openChangeHouseholdDialog(
+  Future<void> _openUserEditor(
     AdminUserModel user,
-    List<AdminHouseholdModel> households,
+    AdminOverviewModel overview,
+    String? currentUserId,
   ) async {
-    int? chosenId = user.householdId ??
-        (households.isNotEmpty ? households.first.id : null);
-
-    final confirmed = await showDialog<int>(
-      context: context,
-      useRootNavigator: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          title: Text('Foyer de ${user.displayName}'),
-          content: DropdownButtonFormField<int>(
-            initialValue: chosenId,
-            dropdownColor: AppColors.surfaceElevated,
-            decoration: const InputDecoration(labelText: 'Foyer assigné'),
-            items: households
-                .map(
-                  (h) => DropdownMenuItem<int>(
-                    value: h.id,
-                    child: Text(h.name),
-                  ),
-                )
-                .toList(),
-            onChanged: (v) => setDialogState(() => chosenId = v),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Annuler'),
-            ),
-            ElevatedButton(
-              onPressed: chosenId == null
-                  ? null
-                  : () => Navigator.of(ctx).pop(chosenId),
-              child: const Text('Enregistrer'),
-            ),
-          ],
-        ),
-      ),
+    final changed = await showAdminUserEditorSheet(
+      context,
+      user: user,
+      households: overview.households,
+      defaultAiDailyLimit: overview.settings.aiDailyLimitDefault,
+      isSelf: user.id == currentUserId,
+      onShowCredentials: _showCredentialsDialog,
+      onNotify: _showSnack,
     );
-
-    if (confirmed == null || confirmed == user.householdId) return;
-    try {
-      await ref
-          .read(adminRepositoryProvider)
-          .updateUser(user.id, householdId: confirmed);
+    if (changed && mounted) {
       ref.invalidate(adminOverviewProvider);
       await ref.read(authProvider.notifier).refreshCurrentUser();
       await ref.read(profileProvider.notifier).load(silent: true);
-      _showSnack('Foyer mis à jour pour ${user.displayName}.');
-    } catch (e) {
-      _showSnack(extractAdminErrorMessage(e), isError: true);
-    }
-  }
-
-  Future<void> _openResetPasswordDialog(AdminUserModel user) async {
-    final pwdCtrl = TextEditingController(text: _generateReadablePassword());
-    var obscure = false;
-    String? error;
-
-    final newPwd = await showDialog<String>(
-      context: context,
-      useRootNavigator: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          title: Text('Mot de passe · ${user.username}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: pwdCtrl,
-                      obscureText: obscure,
-                      decoration: InputDecoration(
-                        labelText: 'Nouveau mot de passe',
-                        suffixIcon: IconButton(
-                          onPressed: () =>
-                              setDialogState(() => obscure = !obscure),
-                          icon: Icon(
-                            obscure
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                            size: 18,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton(
-                    tooltip: 'Générer',
-                    onPressed: () => setDialogState(
-                      () => pwdCtrl.text = _generateReadablePassword(),
-                    ),
-                    icon: const Icon(LucideIcons.dices, size: 18),
-                  ),
-                ],
-              ),
-              if (error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  error!,
-                  style: const TextStyle(color: AppColors.error, fontSize: 12),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Annuler'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                if (pwdCtrl.text.length < 6) {
-                  setDialogState(
-                    () => error = 'Minimum 6 caractères requis.',
-                  );
-                  return;
-                }
-                Navigator.of(ctx).pop(pwdCtrl.text);
-              },
-              child: const Text('Réinitialiser'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (newPwd == null) return;
-    try {
-      await ref.read(adminRepositoryProvider).resetPassword(user.id, newPwd);
-      if (!mounted) return;
-      await _showCredentialsDialog(
-        title: 'Mot de passe réinitialisé',
-        username: user.username,
-        password: newPwd,
-        householdName: user.householdName,
-      );
-    } catch (e) {
-      _showSnack(extractAdminErrorMessage(e), isError: true);
-    }
-  }
-
-  Future<void> _toggleUserActive(AdminUserModel user) async {
-    try {
-      await ref
-          .read(adminRepositoryProvider)
-          .updateUser(user.id, isActive: !user.isActive);
-      ref.invalidate(adminOverviewProvider);
-      _showSnack(
-        user.isActive
-            ? 'Compte « ${user.username} » désactivé.'
-            : 'Compte « ${user.username} » réactivé.',
-      );
-    } catch (e) {
-      _showSnack(extractAdminErrorMessage(e), isError: true);
-    }
-  }
-
-  Future<void> _confirmDeleteUser(AdminUserModel user) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      useRootNavigator: true,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Supprimer ce compte ?'),
-        content: Text(
-          'Le compte « ${user.displayName} » (@${user.username}) ainsi que tout son journal, ses pesées et ses objectifs seront définitivement supprimés.',
-          style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.error,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Supprimer définitivement'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    try {
-      await ref.read(adminRepositoryProvider).deleteUser(user.id);
-      ref.invalidate(adminOverviewProvider);
-      _showSnack('Compte « ${user.username} » supprimé.');
-    } catch (e) {
-      _showSnack(extractAdminErrorMessage(e), isError: true);
     }
   }
 
@@ -701,6 +546,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
         ],
       ),
     );
+    nameCtrl.dispose();
     if (result == null) return;
     try {
       final repo = ref.read(adminRepositoryProvider);
@@ -756,23 +602,141 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
     }
   }
 
-  Future<void> _togglePublicRegistration(bool nextValue) async {
-    setState(() => _togglingRegistration = true);
+  Future<void> _toggleSetting({
+    bool? allowPublicRegistration,
+    bool? aiEnabled,
+  }) async {
+    setState(() => _savingSettings = true);
     try {
-      await ref
-          .read(adminRepositoryProvider)
-          .updateAllowPublicRegistration(nextValue);
+      await ref.read(adminRepositoryProvider).updateSettings(
+            allowPublicRegistration: allowPublicRegistration,
+            aiEnabled: aiEnabled,
+          );
       ref.invalidate(adminOverviewProvider);
+      ref.invalidate(appConfigProvider);
+      if (allowPublicRegistration != null) {
+        _showSnack(
+          allowPublicRegistration
+              ? 'Inscriptions publiques activées.'
+              : 'Inscriptions publiques verrouillées.',
+        );
+      } else if (aiEnabled != null) {
+        _showSnack(
+          aiEnabled
+              ? 'Fonctions IA réactivées globalement.'
+              : 'Kill switch activé : fonctions IA suspendues.',
+        );
+      }
+    } catch (e) {
+      _showSnack(extractAdminErrorMessage(e), isError: true);
+    } finally {
+      if (mounted) {
+        setState(() => _savingSettings = false);
+      }
+    }
+  }
+
+  Future<void> _saveQuotaAndBannerSettings() async {
+    final userLimit = int.tryParse(_userLimitCtrl.text.trim());
+    final globalLimit = int.tryParse(_globalLimitCtrl.text.trim());
+    if (userLimit == null || userLimit < 0) {
       _showSnack(
-        nextValue
-            ? 'Inscriptions publiques activées.'
-            : 'Inscriptions publiques verrouillées (admin uniquement).',
+        'Quota IA par utilisateur invalide (entier ≥ 0, 0 = illimité).',
+        isError: true,
+      );
+      return;
+    }
+    if (globalLimit == null || globalLimit < 0) {
+      _showSnack(
+        'Plafond IA global invalide (entier ≥ 0, 0 = illimité).',
+        isError: true,
+      );
+      return;
+    }
+
+    setState(() => _savingSettings = true);
+    try {
+      final updated = await ref.read(adminRepositoryProvider).updateSettings(
+            aiDailyLimitDefault: userLimit,
+            aiGlobalDailyLimit: globalLimit,
+            maintenanceBanner: _bannerCtrl.text.trim(),
+          );
+      _syncSystemControllers(updated, force: true);
+      ref.invalidate(adminOverviewProvider);
+      ref.invalidate(appConfigProvider);
+      ref.read(dismissedMaintenanceBannerProvider.notifier).state = null;
+      _showSnack('Paramètres système enregistrés.');
+    } catch (e) {
+      _showSnack(extractAdminErrorMessage(e), isError: true);
+    } finally {
+      if (mounted) {
+        setState(() => _savingSettings = false);
+      }
+    }
+  }
+
+  Future<void> _downloadBackup() async {
+    if (_downloadingBackup) return;
+    setState(() => _downloadingBackup = true);
+    try {
+      final archive =
+          await ref.read(adminRepositoryProvider).downloadBackupArchive();
+      final feedback = await saveOrShareBackupFile(
+        filename: archive.filename,
+        bytes: archive.bytes,
+      );
+      _showSnack(
+        '$feedback (${formatBytesFr(archive.bytes.length)})',
       );
     } catch (e) {
       _showSnack(extractAdminErrorMessage(e), isError: true);
     } finally {
       if (mounted) {
-        setState(() => _togglingRegistration = false);
+        setState(() => _downloadingBackup = false);
+      }
+    }
+  }
+
+  Future<void> _confirmPurgeAiLogs() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Purger les logs IA (> 30 j) ?'),
+        content: const Text(
+          'Toutes les entrées du journal IA antérieures à 30 jours seront définitivement supprimées pour alléger la base PostgreSQL.',
+          style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.warning,
+              foregroundColor: AppColors.background,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Purger'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _purgingLogs = true);
+    try {
+      final res =
+          await ref.read(adminRepositoryProvider).purgeAiLogs(olderThanDays: 30);
+      ref.invalidate(adminOverviewProvider);
+      _showSnack(res.message);
+    } catch (e) {
+      _showSnack(extractAdminErrorMessage(e), isError: true);
+    } finally {
+      if (mounted) {
+        setState(() => _purgingLogs = false);
       }
     }
   }
@@ -783,9 +747,11 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
     final currentUserId = ref.watch(authProvider).user?.id;
 
     return DefaultTabController(
-      length: 2,
+      length: 4,
       child: Scaffold(
+        backgroundColor: AppColors.background,
         appBar: AppBar(
+          backgroundColor: AppColors.background,
           title: const Row(
             children: [
               Icon(Icons.admin_panel_settings, size: 22, color: _kAdminAccent),
@@ -796,27 +762,54 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
               ),
             ],
           ),
+          actions: [
+            IconButton(
+              tooltip: 'Actualiser',
+              onPressed: _refresh,
+              icon: const Icon(LucideIcons.refreshCw, size: 18),
+            ),
+          ],
           bottom: const TabBar(
+            isScrollable: false,
             indicatorColor: _kAdminAccent,
+            indicatorWeight: 2.5,
             labelColor: AppColors.textPrimary,
             unselectedLabelColor: AppColors.textSecondary,
+            labelPadding: EdgeInsets.symmetric(horizontal: 4),
+            labelStyle: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+            unselectedLabelStyle:
+                TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
             tabs: [
+              Tab(text: 'Cockpit'),
               Tab(text: 'Utilisateurs'),
-              Tab(text: 'Foyers & Sécurité'),
+              Tab(text: 'Foyers'),
+              Tab(text: 'Système'),
             ],
           ),
         ),
         body: overviewAsync.when(
           loading: () => ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
             children: const [
-              ShimmerBox(height: 92, borderRadius: 18),
+              Row(
+                children: [
+                  Expanded(child: ShimmerBox(height: 108, borderRadius: 18)),
+                  SizedBox(width: 10),
+                  Expanded(child: ShimmerBox(height: 108, borderRadius: 18)),
+                ],
+              ),
+              SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(child: ShimmerBox(height: 108, borderRadius: 18)),
+                  SizedBox(width: 10),
+                  Expanded(child: ShimmerBox(height: 108, borderRadius: 18)),
+                ],
+              ),
+              SizedBox(height: 14),
+              ShimmerBox(height: 180, borderRadius: 18),
               SizedBox(height: 12),
-              ShimmerBox(height: 112, borderRadius: 16),
-              SizedBox(height: 10),
-              ShimmerBox(height: 112, borderRadius: 16),
-              SizedBox(height: 10),
-              ShimmerBox(height: 112, borderRadius: 16),
+              ShimmerBox(height: 120, borderRadius: 18),
             ],
           ),
           error: (e, _) => Center(
@@ -845,319 +838,1143 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
               ),
             ),
           ),
-          data: (overview) => TabBarView(
-            children: [
-              // TAB 1: UTILISATEURS
-              RefreshIndicator(
-                color: _kAdminAccent,
-                backgroundColor: AppColors.surface,
-                onRefresh: _refresh,
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-                  children: [
-                    ElevatedButton.icon(
-                      onPressed: () => _openCreateUserSheet(overview.households),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _kAdminAccent,
-                        foregroundColor: AppColors.background,
-                        minimumSize: const Size.fromHeight(46),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(13),
-                        ),
-                      ),
-                      icon: const Icon(LucideIcons.userPlus, size: 18),
-                      label: const Text(
-                        'Créer un utilisateur',
-                        style: TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    for (final user in overview.users) ...[
-                      _AdminUserCard(
-                        user: user,
-                        isSelf: user.id == currentUserId,
-                        onChangeHousehold: () => _openChangeHouseholdDialog(
-                          user,
-                          overview.households,
-                        ),
-                        onResetPassword: () => _openResetPasswordDialog(user),
-                        onToggleActive: () => _toggleUserActive(user),
-                        onDelete: () => _confirmDeleteUser(user),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                  ],
-                ),
-              ),
+          data: (overview) {
+            _syncSystemControllers(overview.settings);
+            final listBottomPad = computeEdgeToEdgeBottomPadding(
+              context,
+              closedExtra: 28,
+              minClosedPadding: 36,
+            );
 
-              // TAB 2: FOYERS & SÉCURITÉ
-              RefreshIndicator(
-                color: _kAdminAccent,
-                backgroundColor: AppColors.surface,
-                onRefresh: _refresh,
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-                  children: [
-                    Container(
-                      decoration: AppTheme.matteCardDecoration(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      child: SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        activeThumbColor: _kAdminAccent,
-                        title: const Text(
-                          'Autoriser les inscriptions publiques',
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        subtitle: const Padding(
-                          padding: EdgeInsets.only(top: 3),
-                          child: Text(
-                            'Désactivé : seul l’administrateur peut créer de nouveaux comptes.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ),
-                        value: overview.allowPublicRegistration,
-                        onChanged: _togglingRegistration
-                            ? null
-                            : _togglePublicRegistration,
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Foyers (cloisonnement)',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: () =>
-                              _openCreateOrRenameHouseholdDialog(),
-                          icon: const Icon(LucideIcons.plus, size: 16),
-                          label: const Text('Nouveau foyer'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    for (final hh in overview.households) ...[
-                      _AdminHouseholdCard(
-                        household: hh,
-                        onRename: () => _openCreateOrRenameHouseholdDialog(
-                          existing: hh,
-                        ),
-                        onDelete: hh.memberCount == 0
-                            ? () => _confirmDeleteHousehold(hh)
-                            : null,
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                  ],
+            return TabBarView(
+              children: [
+                // TAB 1: COCKPIT
+                _CockpitTab(
+                  overview: overview,
+                  bottomPadding: listBottomPad,
+                  onRefresh: _refresh,
+                  onOpenAiLogs: () => showAdminAiLogsSheet(context),
                 ),
-              ),
-            ],
-          ),
+
+                // TAB 2: UTILISATEURS
+                RefreshIndicator(
+                  color: _kAdminAccent,
+                  backgroundColor: AppColors.surface,
+                  onRefresh: _refresh,
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(16, 14, 16, listBottomPad),
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${overview.users.length} compte${overview.users.length > 1 ? 's' : ''} · ${overview.counts.usersActive} actif${overview.counts.usersActive > 1 ? 's' : ''}',
+                              style: AppTheme.numericStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                          ElevatedButton.icon(
+                            onPressed: () =>
+                                _openCreateUserSheet(overview.households),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _kAdminAccent,
+                              foregroundColor: AppColors.background,
+                              minimumSize: const Size(0, 40),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(LucideIcons.plus, size: 16),
+                            label: const Text(
+                              'Créer',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      for (final user in overview.users) ...[
+                        _RichAdminUserCard(
+                          user: user,
+                          isSelf: user.id == currentUserId,
+                          defaultAiDailyLimit:
+                              overview.settings.aiDailyLimitDefault,
+                          onTap: () => _openUserEditor(
+                            user,
+                            overview,
+                            currentUserId,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                    ],
+                  ),
+                ),
+
+                // TAB 3: FOYERS
+                RefreshIndicator(
+                  color: _kAdminAccent,
+                  backgroundColor: AppColors.surface,
+                  onRefresh: _refresh,
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(16, 14, 16, listBottomPad),
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${overview.households.length} foyer${overview.households.length > 1 ? 's' : ''} isolé${overview.households.length > 1 ? 's' : ''}',
+                              style: AppTheme.numericStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                          ElevatedButton.icon(
+                            onPressed: () =>
+                                _openCreateOrRenameHouseholdDialog(),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _kAdminAccent,
+                              foregroundColor: AppColors.background,
+                              minimumSize: const Size(0, 40),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(LucideIcons.plus, size: 16),
+                            label: const Text(
+                              'Nouveau foyer',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      for (final hh in overview.households) ...[
+                        _AdminHouseholdCard(
+                          household: hh,
+                          onRename: () => _openCreateOrRenameHouseholdDialog(
+                            existing: hh,
+                          ),
+                          onDelete: hh.membersCount == 0
+                              ? () => _confirmDeleteHousehold(hh)
+                              : null,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                    ],
+                  ),
+                ),
+
+                // TAB 4: SYSTÈME
+                RefreshIndicator(
+                  color: _kAdminAccent,
+                  backgroundColor: AppColors.surface,
+                  onRefresh: _refresh,
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(16, 14, 16, listBottomPad),
+                    children: [
+                      const _AdminSectionHeader(
+                        icon: LucideIcons.slidersHorizontal,
+                        title: 'Sécurité & Quotas IA',
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        decoration: AppTheme.matteCardDecoration(),
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                            SwitchListTile.adaptive(
+                              contentPadding: EdgeInsets.zero,
+                              activeThumbColor: _kAdminAccent,
+                              title: const Text(
+                                'Inscriptions publiques',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              subtitle: const Text(
+                                'Désactivé : création de comptes réservée à l’admin.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              value: overview.settings.allowPublicRegistration,
+                              onChanged: _savingSettings
+                                  ? null
+                                  : (v) => _toggleSetting(
+                                        allowPublicRegistration: v,
+                                      ),
+                            ),
+                            const Divider(height: 1, color: AppColors.border),
+                            SwitchListTile.adaptive(
+                              contentPadding: EdgeInsets.zero,
+                              activeThumbColor: AppColors.carbs,
+                              title: Row(
+                                children: [
+                                  const Text(
+                                    'Fonctions IA actives',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _PillTag(
+                                    label: overview.settings.aiEnabled
+                                        ? 'ACTIF'
+                                        : 'COUPÉ',
+                                    color: overview.settings.aiEnabled
+                                        ? AppColors.carbs
+                                        : AppColors.error,
+                                  ),
+                                ],
+                              ),
+                              subtitle: const Text(
+                                'Kill switch global : coupe immédiatement tous les appels Gemini.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              value: overview.settings.aiEnabled,
+                              onChanged: _savingSettings
+                                  ? null
+                                  : (v) => _toggleSetting(aiEnabled: v),
+                            ),
+                            const Divider(height: 16, color: AppColors.border),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _userLimitCtrl,
+                                    enabled: !_savingSettings,
+                                    keyboardType: TextInputType.number,
+                                    inputFormatters: [
+                                      FilteringTextInputFormatter.digitsOnly,
+                                    ],
+                                    decoration: const InputDecoration(
+                                      labelText: 'Quota / utilisateur / j',
+                                      helperText: '0 = illimité',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _globalLimitCtrl,
+                                    enabled: !_savingSettings,
+                                    keyboardType: TextInputType.number,
+                                    inputFormatters: [
+                                      FilteringTextInputFormatter.digitsOnly,
+                                    ],
+                                    decoration: const InputDecoration(
+                                      labelText: 'Plafond global / j',
+                                      helperText: '0 = illimité',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            TextField(
+                              controller: _bannerCtrl,
+                              enabled: !_savingSettings,
+                              maxLines: 2,
+                              maxLength: 500,
+                              onChanged: (_) => setState(() {}),
+                              decoration: const InputDecoration(
+                                labelText: 'Bannière de maintenance (globale)',
+                                hintText:
+                                    'Ex. : Maintenance serveur prévue ce soir à 23h00',
+                                helperText:
+                                    'Laissez vide pour n’afficher aucun bandeau.',
+                              ),
+                            ),
+                            if (_bannerCtrl.text.trim().isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              const Text(
+                                'Aperçu en direct',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: MaintenanceBannerPreview(
+                                  message: _bannerCtrl.text.trim(),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            ElevatedButton.icon(
+                              onPressed: _savingSettings
+                                  ? null
+                                  : _saveQuotaAndBannerSettings,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: _kAdminAccent,
+                                foregroundColor: AppColors.background,
+                              ),
+                              icon: _savingSettings
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppColors.background,
+                                      ),
+                                    )
+                                  : const Icon(LucideIcons.save, size: 17),
+                              label: Text(
+                                _savingSettings
+                                    ? 'Enregistrement...'
+                                    : 'Enregistrer les réglages',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      const _AdminSectionHeader(
+                        icon: LucideIcons.hardDriveDownload,
+                        title: 'Maintenance & Backups',
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        decoration: AppTheme.matteCardDecoration(),
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text(
+                              'Export JSON compressé complet (foyers, comptes, profils, aliments perso, recettes, journal, pesées, check-ins et historique des cibles).',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                                height: 1.35,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            ElevatedButton.icon(
+                              onPressed:
+                                  _downloadingBackup ? null : _downloadBackup,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.calories,
+                                foregroundColor: AppColors.background,
+                              ),
+                              icon: _downloadingBackup
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppColors.background,
+                                      ),
+                                    )
+                                  : const Icon(LucideIcons.download, size: 17),
+                              label: Text(
+                                _downloadingBackup
+                                    ? 'Préparation de l’archive...'
+                                    : 'Télécharger Backup (.json.gz)',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              onPressed:
+                                  _purgingLogs ? null : _confirmPurgeAiLogs,
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(44),
+                                foregroundColor: AppColors.warning,
+                                side: BorderSide(
+                                  color:
+                                      AppColors.warning.withValues(alpha: 0.45),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: _purgingLogs
+                                  ? const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppColors.warning,
+                                      ),
+                                    )
+                                  : const Icon(LucideIcons.trash2, size: 16),
+                              label: const Text(
+                                'Purger les logs IA (> 30 j)',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _AdminUserCard extends StatelessWidget {
-  const _AdminUserCard({
-    required this.user,
-    required this.isSelf,
-    required this.onChangeHousehold,
-    required this.onResetPassword,
-    required this.onToggleActive,
-    required this.onDelete,
+class _CockpitTab extends StatelessWidget {
+  const _CockpitTab({
+    required this.overview,
+    required this.bottomPadding,
+    required this.onRefresh,
+    required this.onOpenAiLogs,
   });
 
-  final AdminUserModel user;
-  final bool isSelf;
-  final VoidCallback onChangeHousehold;
-  final VoidCallback onResetPassword;
-  final VoidCallback onToggleActive;
-  final VoidCallback onDelete;
+  final AdminOverviewModel overview;
+  final double bottomPadding;
+  final Future<void> Function() onRefresh;
+  final VoidCallback onOpenAiLogs;
 
   @override
   Widget build(BuildContext context) {
-    final activityLabel = user.lastActivityDate != null
-        ? 'Activité : ${DateFormat('dd/MM/yyyy').format(user.lastActivityDate!)}'
-        : 'Aucune activité enregistrée';
+    final sys = overview.system;
+    final counts = overview.counts;
+    final ai = overview.aiTelemetry;
 
+    final dbOk = sys.dbStatus.toLowerCase() == 'ok';
+    final latencyLabel = sys.dbLatencyMs < 10
+        ? '${sys.dbLatencyMs.toStringAsFixed(1).replaceAll('.', ',')} ms'
+        : '${sys.dbLatencyMs.round()} ms';
+
+    final aiQuotaRatio = ai.globalDailyLimit > 0
+        ? (ai.callsToday / ai.globalDailyLimit).clamp(0.0, 1.0)
+        : 0.0;
+    final aiQuotaColor = !ai.aiEnabled
+        ? AppColors.error
+        : (aiQuotaRatio >= 0.9
+            ? AppColors.error
+            : (aiQuotaRatio >= 0.7 ? AppColors.warning : _kAdminAccent));
+
+    final maxFeatureCalls = ai.byFeature.fold<int>(
+      1,
+      (prev, item) => math.max(prev, math.max(item.calls7d, item.calls30d)),
+    );
+
+    return RefreshIndicator(
+      color: _kAdminAccent,
+      backgroundColor: AppColors.surface,
+      onRefresh: onRefresh,
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(16, 14, 16, bottomPadding),
+        children: [
+          // 2x2 KPI GRID
+          Row(
+            children: [
+              Expanded(
+                child: _KpiTile(
+                  icon: LucideIcons.database,
+                  accent: dbOk ? AppColors.carbs : AppColors.error,
+                  label: 'Santé & BDD',
+                  value: '${formatBytesFr(sys.dbSizeBytes)} · $latencyLabel',
+                  subtitle: dbOk ? 'PostgreSQL OK' : 'Erreur BDD',
+                  statusDotColor: dbOk ? AppColors.carbs : AppColors.error,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _KpiTile(
+                  icon: LucideIcons.activity,
+                  accent: AppColors.calories,
+                  label: 'Uptime serveur',
+                  value: formatUptimeFr(sys.uptimeSeconds),
+                  subtitle:
+                      'Py ${sys.pythonVersion} · ${sys.geminiConfigured ? 'Gemini OK' : 'Clé absente'}',
+                  statusDotColor: sys.geminiConfigured
+                      ? AppColors.carbs
+                      : AppColors.warning,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _KpiTile(
+                  icon: Icons.auto_awesome,
+                  accent: aiQuotaColor,
+                  label: 'Appels IA (jour)',
+                  value: ai.globalDailyLimit > 0
+                      ? '${ai.callsToday} / ${ai.globalDailyLimit}'
+                      : '${ai.callsToday} / ∞',
+                  subtitle: !ai.aiEnabled
+                      ? 'IA désactivée'
+                      : (ai.globalRemainingToday != null
+                          ? '${ai.globalRemainingToday} restants'
+                          : 'Plafond illimité'),
+                  progress: ai.globalDailyLimit > 0 ? aiQuotaRatio : null,
+                  progressColor: aiQuotaColor,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _KpiTile(
+                  icon: LucideIcons.users,
+                  accent: AppColors.weight,
+                  label: 'Utilisateurs actifs',
+                  value: '${counts.usersActive} / ${counts.usersTotal}',
+                  subtitle:
+                      '${counts.householdsTotal} foyer${counts.householdsTotal > 1 ? 's' : ''}',
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 18),
+          const _AdminSectionHeader(
+            icon: Icons.auto_awesome,
+            title: 'Télémétrie IA',
+          ),
+          const SizedBox(height: 8),
+          Container(
+            decoration: AppTheme.matteCardDecoration(),
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    _MiniMetric(
+                      label: '7 jours',
+                      value: formatCompactCountFr(ai.calls7d),
+                      color: _kAdminAccent,
+                    ),
+                    _MiniMetric(
+                      label: '30 jours',
+                      value: formatCompactCountFr(ai.calls30d),
+                      color: AppColors.calories,
+                    ),
+                    _MiniMetric(
+                      label: 'Erreurs 7j',
+                      value:
+                          '${ai.errorRate7d.toStringAsFixed(1).replaceAll('.', ',')} %',
+                      color: ai.errorRate7d > 5.0
+                          ? AppColors.error
+                          : AppColors.carbs,
+                    ),
+                    _MiniMetric(
+                      label: 'Tokens 7j',
+                      value: formatCompactCountFr(ai.tokens7d),
+                      color: AppColors.fat,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                const Divider(height: 1, color: AppColors.border),
+                const SizedBox(height: 12),
+                if (ai.byFeature.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Aucun appel IA enregistré sur les 30 derniers jours.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  )
+                else
+                  for (final stat in ai.byFeature) ...[
+                    _FeatureBarRow(
+                      stat: stat,
+                      maxCalls: maxFeatureCalls,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                const SizedBox(height: 4),
+                OutlinedButton.icon(
+                  onPressed: onOpenAiLogs,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(42),
+                    foregroundColor: _kAdminAccent,
+                    side: BorderSide(
+                      color: _kAdminAccent.withValues(alpha: 0.45),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(LucideIcons.scrollText, size: 16),
+                  label: const Text(
+                    'Voir le journal IA',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 18),
+          const _AdminSectionHeader(
+            icon: LucideIcons.layers,
+            title: 'Volumétrie BDD',
+          ),
+          const SizedBox(height: 8),
+          Container(
+            decoration: AppTheme.matteCardDecoration(),
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    _VolumetryCell(
+                      label: 'Ciqual',
+                      value: formatCompactCountFr(counts.foodsCiqual),
+                      color: AppColors.calories,
+                    ),
+                    const SizedBox(width: 8),
+                    _VolumetryCell(
+                      label: 'OFF',
+                      value: formatCompactCountFr(counts.foodsOff),
+                      color: AppColors.protein,
+                    ),
+                    const SizedBox(width: 8),
+                    _VolumetryCell(
+                      label: 'Perso',
+                      value: formatCompactCountFr(counts.foodsCustom),
+                      color: AppColors.weight,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _VolumetryCell(
+                      label: 'Recettes',
+                      value: formatCompactCountFr(counts.recipesTotal),
+                      color: AppColors.bodyFat,
+                    ),
+                    const SizedBox(width: 8),
+                    _VolumetryCell(
+                      label: 'Logs repas',
+                      value: formatCompactCountFr(counts.foodLogsTotal),
+                      color: AppColors.carbs,
+                    ),
+                    const SizedBox(width: 8),
+                    _VolumetryCell(
+                      label: 'Pesées',
+                      value: formatCompactCountFr(counts.weighInsTotal),
+                      color: AppColors.fat,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _KpiTile extends StatelessWidget {
+  const _KpiTile({
+    required this.icon,
+    required this.accent,
+    required this.label,
+    required this.value,
+    required this.subtitle,
+    this.statusDotColor,
+    this.progress,
+    this.progressColor,
+  });
+
+  final IconData icon;
+  final Color accent;
+  final String label;
+  final String value;
+  final String subtitle;
+  final Color? statusDotColor;
+  final double? progress;
+  final Color? progressColor;
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
       decoration: AppTheme.matteCardDecoration(),
-      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+      padding: const EdgeInsets.all(13),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 19,
-                backgroundColor: user.isAdmin
-                    ? _kAdminAccent.withValues(alpha: 0.22)
-                    : AppColors.surfaceElevated,
-                child: Text(
-                  user.displayName.isNotEmpty
-                      ? user.displayName[0].toUpperCase()
-                      : '?',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: user.isAdmin ? _kAdminAccent : AppColors.textPrimary,
-                  ),
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
                 ),
+                child: Icon(icon, size: 15, color: accent),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isSelf ? '${user.displayName} (vous)' : user.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    Text(
-                      '@${user.username} · ${user.email}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-              ),
-              PopupMenuButton<String>(
-                color: AppColors.surfaceElevated,
-                onSelected: (action) {
-                  switch (action) {
-                    case 'household':
-                      onChangeHousehold();
-                    case 'reset_pwd':
-                      onResetPassword();
-                    case 'toggle_active':
-                      onToggleActive();
-                    case 'delete':
-                      onDelete();
-                  }
-                },
-                itemBuilder: (_) => [
-                  const PopupMenuItem(
-                    value: 'household',
-                    child: Row(
-                      children: [
-                        Icon(LucideIcons.house, size: 16),
-                        SizedBox(width: 10),
-                        Text('Changer de foyer'),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'reset_pwd',
-                    child: Row(
-                      children: [
-                        Icon(LucideIcons.keyRound, size: 16),
-                        SizedBox(width: 10),
-                        Text('Réinitialiser le mot de passe'),
-                      ],
-                    ),
-                  ),
-                  if (!isSelf)
-                    PopupMenuItem(
-                      value: 'toggle_active',
-                      child: Row(
-                        children: [
-                          Icon(
-                            user.isActive
-                                ? LucideIcons.userX
-                                : LucideIcons.userCheck,
-                            size: 16,
-                            color: user.isActive
-                                ? AppColors.warning
-                                : AppColors.carbs,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            user.isActive ? 'Désactiver' : 'Réactiver',
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (!isSelf)
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Row(
-                        children: [
-                          Icon(
-                            LucideIcons.trash2,
-                            size: 16,
-                            color: AppColors.error,
-                          ),
-                          SizedBox(width: 10),
-                          Text(
-                            'Supprimer le compte',
-                            style: TextStyle(color: AppColors.error),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
               ),
             ],
           ),
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: AppTheme.numericStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+          if (progress != null) ...[
+            const SizedBox(height: 7),
+            AnimatedMacroBar(
+              value: progress!,
+              color: progressColor ?? accent,
+              minHeight: 4.5,
+            ),
+          ],
+          const SizedBox(height: 6),
+          Row(
             children: [
-              if (user.isAdmin)
-                const _PillTag(
-                  label: 'ADMIN',
-                  color: _kAdminAccent,
+              if (statusDotColor != null) ...[
+                Container(
+                  width: 6.5,
+                  height: 6.5,
+                  decoration: BoxDecoration(
+                    color: statusDotColor,
+                    shape: BoxShape.circle,
+                  ),
                 ),
-              _PillTag(
-                label: user.householdName ?? 'Sans foyer',
-                color: AppColors.calories,
-              ),
-              _PillTag(
-                label: user.isActive ? 'Actif' : 'Désactivé',
-                color: user.isActive ? AppColors.carbs : AppColors.error,
-              ),
-              _PillTag(
-                label: user.onboardingCompleted
-                    ? 'Onboarding OK'
-                    : 'Onboarding en attente',
-                color: user.onboardingCompleted
-                    ? AppColors.textSecondary
-                    : AppColors.fat,
+                const SizedBox(width: 5),
+              ],
+              Expanded(
+                child: Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniMetric extends StatelessWidget {
+  const _MiniMetric({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           Text(
-            activityLabel,
-            style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: AppColors.textMuted,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: AppTheme.numericStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _FeatureBarRow extends StatelessWidget {
+  const _FeatureBarRow({
+    required this.stat,
+    required this.maxCalls,
+  });
+
+  final AdminAiFeatureStatModel stat;
+  final int maxCalls;
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio =
+        maxCalls > 0 ? (stat.calls30d / maxCalls).clamp(0.0, 1.0) : 0.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                formatAiFeatureLabel(stat.feature),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Text(
+              '7j: ${stat.calls7d} · 30j: ${stat.calls30d}${stat.avgLatencyMs > 0 ? ' · ${stat.avgLatencyMs} ms' : ''}',
+              style: AppTheme.numericStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        AnimatedMacroBar(
+          value: ratio,
+          color: _kAdminAccent,
+          minHeight: 5,
+        ),
+      ],
+    );
+  }
+}
+
+class _VolumetryCell extends StatelessWidget {
+  const _VolumetryCell({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceElevated,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTheme.numericStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RichAdminUserCard extends StatelessWidget {
+  const _RichAdminUserCard({
+    required this.user,
+    required this.isSelf,
+    required this.defaultAiDailyLimit,
+    required this.onTap,
+  });
+
+  final AdminUserModel user;
+  final bool isSelf;
+  final int defaultAiDailyLimit;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final quotaText = formatUserAiQuotaSummary(
+      usedToday: user.aiCallsToday,
+      overrideLimit: user.aiDailyLimitOverride,
+      defaultLimit: defaultAiDailyLimit,
+    );
+    final activityLabel = formatRelativeActivityFr(
+      user.lastActiveAt,
+      user.lastActivityDate,
+    );
+    final statusColor = user.isActive ? AppColors.carbs : AppColors.error;
+
+    return PressableScale(
+      onTap: onTap,
+      scale: 0.985,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        decoration: AppTheme.matteCardDecoration(),
+        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 19,
+                  backgroundColor: user.isAdmin
+                      ? _kAdminAccent.withValues(alpha: 0.22)
+                      : AppColors.surfaceElevated,
+                  child: Text(
+                    user.displayName.isNotEmpty
+                        ? user.displayName[0].toUpperCase()
+                        : '?',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color:
+                          user.isAdmin ? _kAdminAccent : AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              isSelf
+                                  ? '${user.displayName} (vous)'
+                                  : user.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          if (user.isAdmin) ...[
+                            const SizedBox(width: 6),
+                            const _PillTag(
+                              label: 'ADMIN',
+                              color: _kAdminAccent,
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        '@${user.username}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _kAdminAccent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: _kAdminAccent.withValues(alpha: 0.35),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome,
+                        size: 11,
+                        color: _kAdminAccent,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        quotaText,
+                        style: AppTheme.numericStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: _kAdminAccent,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(
+                  LucideIcons.chevronRight,
+                  size: 16,
+                  color: AppColors.textMuted,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: statusColor.withValues(alpha: 0.4),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: statusColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        user.isActive ? 'Actif' : 'Suspendu',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: statusColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _PillTag(
+                  label: user.householdName ?? 'Sans foyer',
+                  color: AppColors.calories,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    activityLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${formatCompactCountFr(user.foodLogsCount)} logs',
+                  style: AppTheme.numericStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1210,9 +2027,10 @@ class _AdminHouseholdCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${household.memberCount} membre${household.memberCount > 1 ? 's' : ''} · ${household.recipesCount} recette${household.recipesCount > 1 ? 's' : ''} · ${household.customFoodsCount} aliment${household.customFoodsCount > 1 ? 's' : ''} perso',
-                  style: const TextStyle(
+                  '${household.membersCount} membre${household.membersCount > 1 ? 's' : ''} · ${household.customFoodsCount} aliment${household.customFoodsCount > 1 ? 's' : ''} perso · ${household.recipesCount} recette${household.recipesCount > 1 ? 's' : ''}',
+                  style: AppTheme.numericStyle(
                     fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
                     color: AppColors.textSecondary,
                   ),
                 ),
@@ -1243,6 +2061,31 @@ class _AdminHouseholdCard extends StatelessWidget {
   }
 }
 
+class _AdminSectionHeader extends StatelessWidget {
+  const _AdminSectionHeader({required this.icon, required this.title});
+
+  final IconData icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 15, color: _kAdminAccent),
+        const SizedBox(width: 7),
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w800,
+            color: AppColors.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _PillTag extends StatelessWidget {
   const _PillTag({required this.label, required this.color});
 
@@ -1252,7 +2095,7 @@ class _PillTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 2.5),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(999),
@@ -1261,10 +2104,80 @@ class _PillTag extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
           color: color,
         ),
+      ),
+    );
+  }
+}
+
+/// Reusable discrete maintenance banner preview used in Admin Console System tab
+/// and matching the live shell banner styling.
+class MaintenanceBannerPreview extends StatelessWidget {
+  const MaintenanceBannerPreview({
+    super.key,
+    required this.message,
+    this.onDismiss,
+  });
+
+  final String message;
+  final VoidCallback? onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    const indigo = Color(0xFF818CF8);
+    const amber = Color(0xFFF59E0B);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF191928), Color(0xFF201A14)],
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+        ),
+        border: Border(
+          bottom: BorderSide(
+            color: amber.withValues(alpha: 0.36),
+            width: 1,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(LucideIcons.megaphone, size: 14.5, color: indigo),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11.8,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFE5E7EB),
+                height: 1.25,
+              ),
+            ),
+          ),
+          if (onDismiss != null) ...[
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: onDismiss,
+              borderRadius: BorderRadius.circular(999),
+              child: const Padding(
+                padding: EdgeInsets.all(4),
+                child: Icon(
+                  LucideIcons.x,
+                  size: 14,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

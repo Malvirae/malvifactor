@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.models  # noqa: F401
 from app.api.v1.router import api_router
+from app.core import runtime_state  # noqa: F401
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, Base, engine, get_db
 from app.core.timezone import to_local_date
@@ -15,8 +16,16 @@ from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import TargetHistory, WeeklyCheckin
 from app.models.user import AppSetting, Household, User, UserProfile
 from app.services.access_control import (
+    DEFAULT_AI_DAILY_LIMIT_DEFAULT,
+    DEFAULT_AI_ENABLED,
+    DEFAULT_AI_GLOBAL_DAILY_LIMIT,
     DEFAULT_HOUSEHOLD_NAME,
+    DEFAULT_MAINTENANCE_BANNER,
+    SETTING_AI_DAILY_LIMIT_DEFAULT,
+    SETTING_AI_ENABLED,
+    SETTING_AI_GLOBAL_DAILY_LIMIT,
     SETTING_ALLOW_PUBLIC_REGISTRATION,
+    SETTING_MAINTENANCE_BANNER,
     matches_admin_username,
 )
 from app.services.serving_parser import parse_off_serving
@@ -168,13 +177,19 @@ async def _backfill_households_and_admin() -> None:
     async with AsyncSessionLocal() as session:
         changed = False
 
-        # 1. Seed allow_public_registration = "false" if missing (never overwrite admin choice)
-        reg_setting = await session.get(AppSetting, SETTING_ALLOW_PUBLIC_REGISTRATION)
-        if reg_setting is None:
-            session.add(
-                AppSetting(key=SETTING_ALLOW_PUBLIC_REGISTRATION, value="false")
-            )
-            changed = True
+        # 1. Seed default app_settings idempotently (never overwrite admin choices)
+        default_app_settings = {
+            SETTING_ALLOW_PUBLIC_REGISTRATION: "false",
+            SETTING_AI_ENABLED: "true" if DEFAULT_AI_ENABLED else "false",
+            SETTING_AI_DAILY_LIMIT_DEFAULT: str(DEFAULT_AI_DAILY_LIMIT_DEFAULT),
+            SETTING_AI_GLOBAL_DAILY_LIMIT: str(DEFAULT_AI_GLOBAL_DAILY_LIMIT),
+            SETTING_MAINTENANCE_BANNER: DEFAULT_MAINTENANCE_BANNER,
+        }
+        for key, default_val in default_app_settings.items():
+            existing_setting = await session.get(AppSetting, key)
+            if existing_setting is None:
+                session.add(AppSetting(key=key, value=default_val))
+                changed = True
 
         # 2. Ensure default household ("Foyer Principal") exists
         hh_res = await session.execute(select(Household).order_by(Household.id.asc()))
@@ -471,6 +486,48 @@ async def lifespan(_: FastAPI):
             text(
                 "ALTER TABLE weekly_checkins "
                 "ADD COLUMN IF NOT EXISTS weekly_recap_snapshot JSONB;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS ai_daily_limit_override INTEGER;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE app_settings "
+                "ALTER COLUMN value TYPE TEXT;"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_created_desc "
+                "ON ai_usage_logs (created_at DESC);"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_user_created "
+                "ON ai_usage_logs (user_id, created_at DESC);"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_feature_status_created "
+                "ON ai_usage_logs (feature, status, created_at DESC);"
             )
         )
         await conn.execute(

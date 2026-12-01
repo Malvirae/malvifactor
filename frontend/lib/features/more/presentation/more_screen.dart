@@ -277,7 +277,7 @@ class MoreScreen extends ConsumerWidget {
                       icon: Icons.admin_panel_settings,
                       tintColor: const Color(0xFF818CF8),
                       title: 'Console Admin',
-                      subtitle: 'Utilisateurs, foyers et sécurité',
+                      subtitle: 'Cockpit, IA, utilisateurs & backups',
                       badgeText: 'ADMIN',
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(

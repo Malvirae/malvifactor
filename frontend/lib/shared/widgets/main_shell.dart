@@ -11,6 +11,8 @@ import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/router/app_router.dart';
 import 'package:malvifactor/core/services/ota_update_service.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/features/admin/data/admin_repository.dart';
+import 'package:malvifactor/features/admin/presentation/admin_console_screen.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
@@ -239,10 +241,21 @@ class _MainShellState extends ConsumerState<MainShell>
     final activeJournalDate = ref.watch(journalDateProvider);
     final showStrategyBadge = ref.watch(strategyCheckinBadgeProvider);
     final isOffline = ref.watch(isOfflineProvider);
+    final appConfig = ref.watch(appConfigProvider).valueOrNull;
+    final profileBanner =
+        ref.watch(profileProvider).valueOrNull?.maintenanceBanner ?? '';
+    final maintenanceBannerText =
+        (appConfig?.maintenanceBanner.isNotEmpty ?? false)
+            ? appConfig!.maintenanceBanner
+            : profileBanner;
+    final dismissedBanner = ref.watch(dismissedMaintenanceBannerProvider);
+    final showMaintenanceBanner = maintenanceBannerText.isNotEmpty &&
+        dismissedBanner != maintenanceBannerText;
 
     ref.listen<bool>(isOfflineProvider, (previous, next) {
       if (previous == true && next == false && !_retryingConnection) {
         ref.read(authProvider.notifier).refreshActiveDataProviders();
+        ref.invalidate(appConfigProvider);
       }
     });
 
@@ -267,6 +280,14 @@ class _MainShellState extends ConsumerState<MainShell>
                 isRetrying: _retryingConnection,
                 onRetry: _handleRetryConnection,
               ),
+            if (showMaintenanceBanner)
+              _MaintenanceShellBanner(
+                message: maintenanceBannerText,
+                includeTopSafeArea: !isOffline,
+                onDismiss: () => ref
+                    .read(dismissedMaintenanceBannerProvider.notifier)
+                    .state = maintenanceBannerText,
+              ),
             Expanded(
               child: Stack(
                 clipBehavior: Clip.none,
@@ -280,7 +301,7 @@ class _MainShellState extends ConsumerState<MainShell>
                     bottom: navBarTotalHeight,
                     child: MediaQuery.removePadding(
                       context: context,
-                      removeTop: isOffline,
+                      removeTop: isOffline || showMaintenanceBanner,
                       removeBottom: true,
                       child: disableAnimations
                           ? widget.navigationShell
@@ -1336,6 +1357,33 @@ class _NavItem extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MaintenanceShellBanner extends StatelessWidget {
+  const _MaintenanceShellBanner({
+    required this.message,
+    required this.includeTopSafeArea,
+    required this.onDismiss,
+  });
+
+  final String message;
+  final bool includeTopSafeArea;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF191928),
+      child: SafeArea(
+        top: includeTopSafeArea,
+        bottom: false,
+        child: MaintenanceBannerPreview(
+          message: message,
+          onDismiss: onDismiss,
         ),
       ),
     );

@@ -322,6 +322,7 @@ async def estimate_meal_with_gemini(
     api_key: str | None = None,
     model: str = DEFAULT_GEMINI_VISION_MODEL,
     timeout_seconds: float = MEAL_AI_TIMEOUT_SECONDS,
+    usage_out: dict[str, int | None] | None = None,
 ) -> dict[str, Any]:
     """Call Gemini REST API to estimate total nutrition for a meal (text, photo, or both)."""
     clean_key = (api_key or "").strip()
@@ -371,6 +372,13 @@ async def estimate_meal_with_gemini(
         raise MealAiUpstreamError(
             "Réponse JSON invalide reçue de l'assistant IA."
         ) from exc
+
+    if usage_out is not None:
+        from app.services.ai_usage_service import extract_gemini_usage_tokens
+
+        prompt_tokens, response_tokens = extract_gemini_usage_tokens(envelope)
+        usage_out["prompt_tokens"] = prompt_tokens
+        usage_out["response_tokens"] = response_tokens
 
     try:
         raw_text = extract_text_from_gemini_envelope(envelope)

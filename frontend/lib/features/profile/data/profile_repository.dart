@@ -30,6 +30,8 @@ class UserProfileModel {
     this.isAdmin = false,
     this.householdId,
     this.householdName,
+    this.aiEnabled = true,
+    this.maintenanceBanner = '',
     required this.updatedAt,
   });
 
@@ -56,6 +58,8 @@ class UserProfileModel {
   final bool isAdmin;
   final int? householdId;
   final String? householdName;
+  final bool aiEnabled;
+  final String maintenanceBanner;
   final DateTime updatedAt;
 
   factory UserProfileModel.fromJson(Map<String, dynamic> json) {
@@ -86,6 +90,8 @@ class UserProfileModel {
       isAdmin: (json['is_admin'] as bool?) ?? false,
       householdId: (json['household_id'] as num?)?.toInt(),
       householdName: json['household_name'] as String?,
+      aiEnabled: (json['ai_enabled'] as bool?) ?? true,
+      maintenanceBanner: (json['maintenance_banner'] as String? ?? '').trim(),
       updatedAt: DateTime.parse(json['updated_at'] as String),
     );
   }
@@ -117,6 +123,8 @@ class UserProfileModel {
       'is_admin': isAdmin,
       'household_id': householdId,
       'household_name': householdName,
+      'ai_enabled': aiEnabled,
+      'maintenance_banner': maintenanceBanner,
       'updated_at': updatedAt.toIso8601String(),
     };
   }

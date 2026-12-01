@@ -52,6 +52,8 @@ class ProfileResponse(BaseModel):
     is_admin: bool = False
     household_id: int | None = None
     household_name: str | None = None
+    ai_enabled: bool = True
+    maintenance_banner: str = ""
     updated_at: datetime
 
 

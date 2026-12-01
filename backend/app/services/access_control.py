@@ -7,11 +7,23 @@ be verified directly with the Python standard library unit test runner.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Sequence
+from datetime import UTC, datetime
+from typing import Any, Iterable, Sequence
 from uuid import UUID
 
 DEFAULT_HOUSEHOLD_NAME = "Foyer Principal"
 SETTING_ALLOW_PUBLIC_REGISTRATION = "allow_public_registration"
+SETTING_AI_ENABLED = "ai_enabled"
+SETTING_AI_DAILY_LIMIT_DEFAULT = "ai_daily_limit_default"
+SETTING_AI_GLOBAL_DAILY_LIMIT = "ai_global_daily_limit"
+SETTING_MAINTENANCE_BANNER = "maintenance_banner"
+
+DEFAULT_AI_ENABLED = True
+DEFAULT_AI_DAILY_LIMIT_DEFAULT = 15
+DEFAULT_AI_GLOBAL_DAILY_LIMIT = 150
+DEFAULT_MAINTENANCE_BANNER = ""
+
+LAST_ACTIVE_THROTTLE_SECONDS = 300  # 5 minutes
 
 ERR_ACCOUNT_DISABLED = "Ce compte a été désactivé par l'administrateur."
 ERR_ADMIN_REQUIRED = "Accès réservé à l'administrateur."
@@ -26,6 +38,9 @@ ERR_CANNOT_REVOKE_OWN_ADMIN = (
 )
 ERR_CANNOT_DELETE_SELF = (
     "Vous ne pouvez pas supprimer votre propre compte administrateur."
+)
+ERR_CANNOT_REMOVE_LAST_ADMIN = (
+    "Impossible de rétrograder, désactiver ou supprimer le dernier administrateur actif."
 )
 
 
@@ -71,30 +86,101 @@ def validate_public_registration_allowed(allow_public_registration: bool) -> Non
         raise PermissionError(ERR_PUBLIC_REGISTRATION_DISABLED)
 
 
+def parse_non_negative_int_setting(
+    raw_value: str | None, *, default: int = 0
+) -> int:
+    """Parse non-negative integer app_settings values safely."""
+    if raw_value is None:
+        return max(0, int(default))
+    try:
+        parsed = int(str(raw_value).strip())
+    except (TypeError, ValueError):
+        return max(0, int(default))
+    return max(0, parsed)
+
+
+def is_token_version_valid(
+    token_payload: dict[str, Any],
+    current_token_version: int,
+) -> bool:
+    """Validate JWT `tv` (token_version) claim against the user's live token_version.
+
+    Legacy pre-v2.0 JWTs without a `tv` claim default to version `1` so existing
+    users stay signed in during rollout until an admin explicitly revokes sessions.
+    """
+    expected = max(1, int(current_token_version))
+    raw_tv = token_payload.get("tv")
+    if raw_tv is None:
+        token_tv = 1
+    elif isinstance(raw_tv, bool):
+        return False
+    else:
+        try:
+            token_tv = int(raw_tv)
+        except (TypeError, ValueError):
+            return False
+    return token_tv == expected
+
+
+def should_touch_last_active(
+    last_active_at: datetime | None,
+    now: datetime,
+    *,
+    min_interval_seconds: int = LAST_ACTIVE_THROTTLE_SECONDS,
+) -> bool:
+    """Return True when a user's `last_active_at` timestamp should be persisted."""
+    if last_active_at is None:
+        return True
+    last_utc = (
+        last_active_at.replace(tzinfo=UTC)
+        if last_active_at.tzinfo is None
+        else last_active_at.astimezone(UTC)
+    )
+    now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    elapsed = (now_utc - last_utc).total_seconds()
+    return elapsed >= max(0, int(min_interval_seconds))
+
+
 def validate_admin_user_mutation(
     *,
     actor_user_id: UUID,
     target_user_id: UUID,
     new_is_active: bool | None = None,
     new_is_admin: bool | None = None,
+    target_currently_active_admin: bool = False,
+    active_admin_count: int | None = None,
 ) -> None:
-    """Forbid an admin from deactivating themselves or revoking their own admin role."""
-    if actor_user_id != target_user_id:
-        return
-    if new_is_active is False:
-        raise ValueError(ERR_CANNOT_DEACTIVATE_SELF)
-    if new_is_admin is False:
-        raise ValueError(ERR_CANNOT_REVOKE_OWN_ADMIN)
+    """Forbid self-lockout and demoting/deactivating the last remaining active admin."""
+    if actor_user_id == target_user_id:
+        if new_is_active is False:
+            raise ValueError(ERR_CANNOT_DEACTIVATE_SELF)
+        if new_is_admin is False:
+            raise ValueError(ERR_CANNOT_REVOKE_OWN_ADMIN)
+    if (
+        target_currently_active_admin
+        and active_admin_count is not None
+        and active_admin_count <= 1
+        and (new_is_active is False or new_is_admin is False)
+    ):
+        raise ValueError(ERR_CANNOT_REMOVE_LAST_ADMIN)
 
 
 def validate_admin_user_deletion(
     *,
     actor_user_id: UUID,
     target_user_id: UUID,
+    target_currently_active_admin: bool = False,
+    active_admin_count: int | None = None,
 ) -> None:
-    """Forbid an admin from deleting their own account."""
+    """Forbid an admin from deleting their own account or the last active admin."""
     if actor_user_id == target_user_id:
         raise ValueError(ERR_CANNOT_DELETE_SELF)
+    if (
+        target_currently_active_admin
+        and active_admin_count is not None
+        and active_admin_count <= 1
+    ):
+        raise ValueError(ERR_CANNOT_REMOVE_LAST_ADMIN)
 
 
 def validate_household_deletion(*, member_count: int) -> None:

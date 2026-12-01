@@ -83,6 +83,20 @@ bool isTransientConnectivityError(Object error) {
       break;
   }
   final statusCode = error.response?.statusCode;
+  if (statusCode == 503) {
+    final data = error.response?.data;
+    if (data is Map) {
+      final detail = data['detail'];
+      if (detail is Map) {
+        final code = detail['code']?.toString().toLowerCase() ?? '';
+        if (code == 'ai_disabled' ||
+            code == 'ai_not_configured' ||
+            code == 'vision_not_configured') {
+          return false;
+        }
+      }
+    }
+  }
   if (statusCode != null && statusCode >= 500) {
     return true;
   }

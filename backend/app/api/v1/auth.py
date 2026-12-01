@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 from uuid import UUID
 
 import jwt
@@ -29,6 +30,7 @@ from app.schemas.auth import (
 from app.services.access_control import (
     ERR_ACCOUNT_DISABLED,
     SETTING_ALLOW_PUBLIC_REGISTRATION,
+    is_token_version_valid,
     matches_admin_username,
     parse_bool_setting,
     validate_public_registration_allowed,
@@ -153,13 +155,14 @@ async def register(
         current_fat_g=0.0,
         current_carbs_g=0.0,
     )
+    user.last_active_at = datetime.now(UTC)
     db.add(user)
     await db.commit()
     await db.refresh(user)
 
     return TokenResponse(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),
+        access_token=create_access_token(user.id, token_version=user.token_version),
+        refresh_token=create_refresh_token(user.id, token_version=user.token_version),
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
 
@@ -191,9 +194,12 @@ async def login(
             detail=ERR_ACCOUNT_DISABLED,
         )
 
+    user.last_active_at = datetime.now(UTC)
+    await db.commit()
+
     return TokenResponse(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),
+        access_token=create_access_token(user.id, token_version=user.token_version),
+        refresh_token=create_refresh_token(user.id, token_version=user.token_version),
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
 
@@ -218,6 +224,8 @@ async def refresh_tokens(
     user = result.scalar_one_or_none()
     if user is None:
         raise credentials_exception
+    if not is_token_version_valid(decoded, user.token_version):
+        raise credentials_exception
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -225,8 +233,8 @@ async def refresh_tokens(
         )
 
     return TokenResponse(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),
+        access_token=create_access_token(user.id, token_version=user.token_version),
+        refresh_token=create_refresh_token(user.id, token_version=user.token_version),
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
 

@@ -1,3 +1,4 @@
+import time as time_mod
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 from uuid import UUID
@@ -29,6 +30,14 @@ from app.services.access_control import (
     can_access_food,
     can_access_recipe,
     can_manage_custom_food,
+)
+from app.services.ai_usage_service import (
+    AI_FEATURE_FOOD_ESTIMATE,
+    AI_FEATURE_LABEL_SCAN,
+    AI_STATUS_ERROR,
+    AI_STATUS_OK,
+    check_ai_quota,
+    record_ai_usage,
 )
 from app.services.barcode_utils import (
     ERR_DUPLICATE_HOUSEHOLD_BARCODE,
@@ -1211,18 +1220,9 @@ async def list_custom_foods(
 async def parse_nutrition_label(
     request: Request,
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> NutritionLabelParseResponse:
     """Analyze a nutrition label image (multipart upload or JSON base64) via Gemini Vision."""
-    _ = current_user
-    if not settings.GEMINI_API_KEY or not settings.GEMINI_API_KEY.strip():
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={
-                "code": "vision_not_configured",
-                "message": "Service Vision IA non configuré (GEMINI_API_KEY absente).",
-            },
-        )
-
     content_type = (request.headers.get("content-type") or "").lower()
     image_bytes: bytes = b""
     declared_mime: str | None = None
@@ -1279,14 +1279,54 @@ async def parse_nutrition_label(
             detail=str(exc),
         ) from exc
 
+    model_name = settings.GEMINI_VISION_MODEL
+    await check_ai_quota(
+        db,
+        current_user,
+        AI_FEATURE_LABEL_SCAN,
+        model=model_name,
+    )
+
+    if not settings.GEMINI_API_KEY or not settings.GEMINI_API_KEY.strip():
+        msg = "Service Vision IA non configuré (GEMINI_API_KEY absente)."
+        await record_ai_usage(
+            db,
+            user_id=current_user.id,
+            feature=AI_FEATURE_LABEL_SCAN,
+            model=model_name,
+            latency_ms=0,
+            status=AI_STATUS_ERROR,
+            error_message=msg,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "vision_not_configured",
+                "message": msg,
+            },
+        )
+
+    usage_meta: dict[str, int | None] = {}
+    t0 = time_mod.perf_counter()
     try:
         parsed = await parse_nutrition_label_with_gemini(
             image_bytes=image_bytes,
             mime_type=resolved_mime,
             api_key=settings.GEMINI_API_KEY,
-            model=settings.GEMINI_VISION_MODEL,
+            model=model_name,
+            usage_out=usage_meta,
         )
     except LabelVisionNotConfiguredError as exc:
+        latency_ms = int((time_mod.perf_counter() - t0) * 1000)
+        await record_ai_usage(
+            db,
+            user_id=current_user.id,
+            feature=AI_FEATURE_LABEL_SCAN,
+            model=model_name,
+            latency_ms=latency_ms,
+            status=AI_STATUS_ERROR,
+            error_message=str(exc),
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
@@ -1295,16 +1335,49 @@ async def parse_nutrition_label(
             },
         ) from exc
     except LabelVisionUpstreamError as exc:
+        latency_ms = int((time_mod.perf_counter() - t0) * 1000)
+        await record_ai_usage(
+            db,
+            user_id=current_user.id,
+            feature=AI_FEATURE_LABEL_SCAN,
+            model=model_name,
+            latency_ms=latency_ms,
+            status=AI_STATUS_ERROR,
+            prompt_tokens=usage_meta.get("prompt_tokens"),
+            response_tokens=usage_meta.get("response_tokens"),
+            error_message=str(exc),
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
         ) from exc
     except ValueError as exc:
+        latency_ms = int((time_mod.perf_counter() - t0) * 1000)
+        await record_ai_usage(
+            db,
+            user_id=current_user.id,
+            feature=AI_FEATURE_LABEL_SCAN,
+            model=model_name,
+            latency_ms=latency_ms,
+            status=AI_STATUS_ERROR,
+            error_message=str(exc),
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
 
+    latency_ms = int((time_mod.perf_counter() - t0) * 1000)
+    await record_ai_usage(
+        db,
+        user_id=current_user.id,
+        feature=AI_FEATURE_LABEL_SCAN,
+        model=model_name,
+        latency_ms=latency_ms,
+        status=AI_STATUS_OK,
+        prompt_tokens=usage_meta.get("prompt_tokens"),
+        response_tokens=usage_meta.get("response_tokens"),
+    )
     return NutritionLabelParseResponse(**parsed)
 
 
@@ -1313,9 +1386,9 @@ async def estimate_meal_ai(
     description: str | None = Form(default=None),
     image: UploadFile | None = File(default=None),
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> MealAiEstimateResponse:
     """Estimate total meal nutrition from text description, photo, or both via Gemini AI."""
-    _ = current_user
     clean_description = (description or "").strip() or None
     image_bytes: bytes | None = None
     resolved_mime: str | None = None
@@ -1343,24 +1416,55 @@ async def estimate_meal_ai(
             detail="Fournissez une description textuelle, une photo, ou les deux.",
         )
 
+    model_name = settings.GEMINI_VISION_MODEL
+    await check_ai_quota(
+        db,
+        current_user,
+        AI_FEATURE_FOOD_ESTIMATE,
+        model=model_name,
+    )
+
     if not settings.GEMINI_API_KEY or not settings.GEMINI_API_KEY.strip():
+        msg = "Service d'estimation IA non configuré (GEMINI_API_KEY absente)."
+        await record_ai_usage(
+            db,
+            user_id=current_user.id,
+            feature=AI_FEATURE_FOOD_ESTIMATE,
+            model=model_name,
+            latency_ms=0,
+            status=AI_STATUS_ERROR,
+            error_message=msg,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
                 "code": "ai_not_configured",
-                "message": "Service d'estimation IA non configuré (GEMINI_API_KEY absente).",
+                "message": msg,
             },
         )
 
+    usage_meta: dict[str, int | None] = {}
+    t0 = time_mod.perf_counter()
     try:
         estimated = await estimate_meal_with_gemini(
             description=clean_description,
             image_bytes=image_bytes,
             mime_type=resolved_mime,
             api_key=settings.GEMINI_API_KEY,
-            model=settings.GEMINI_VISION_MODEL,
+            model=model_name,
+            usage_out=usage_meta,
         )
     except MealAiNotConfiguredError as exc:
+        latency_ms = int((time_mod.perf_counter() - t0) * 1000)
+        await record_ai_usage(
+            db,
+            user_id=current_user.id,
+            feature=AI_FEATURE_FOOD_ESTIMATE,
+            model=model_name,
+            latency_ms=latency_ms,
+            status=AI_STATUS_ERROR,
+            error_message=str(exc),
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
@@ -1369,16 +1473,49 @@ async def estimate_meal_ai(
             },
         ) from exc
     except MealAiUpstreamError as exc:
+        latency_ms = int((time_mod.perf_counter() - t0) * 1000)
+        await record_ai_usage(
+            db,
+            user_id=current_user.id,
+            feature=AI_FEATURE_FOOD_ESTIMATE,
+            model=model_name,
+            latency_ms=latency_ms,
+            status=AI_STATUS_ERROR,
+            prompt_tokens=usage_meta.get("prompt_tokens"),
+            response_tokens=usage_meta.get("response_tokens"),
+            error_message=str(exc),
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
         ) from exc
     except ValueError as exc:
+        latency_ms = int((time_mod.perf_counter() - t0) * 1000)
+        await record_ai_usage(
+            db,
+            user_id=current_user.id,
+            feature=AI_FEATURE_FOOD_ESTIMATE,
+            model=model_name,
+            latency_ms=latency_ms,
+            status=AI_STATUS_ERROR,
+            error_message=str(exc),
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
 
+    latency_ms = int((time_mod.perf_counter() - t0) * 1000)
+    await record_ai_usage(
+        db,
+        user_id=current_user.id,
+        feature=AI_FEATURE_FOOD_ESTIMATE,
+        model=model_name,
+        latency_ms=latency_ms,
+        status=AI_STATUS_OK,
+        prompt_tokens=usage_meta.get("prompt_tokens"),
+        response_tokens=usage_meta.get("response_tokens"),
+    )
     return MealAiEstimateResponse(**estimated)
 
 

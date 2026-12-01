@@ -373,6 +373,7 @@ async def parse_nutrition_label_with_gemini(
     api_key: str | None,
     model: str = DEFAULT_GEMINI_VISION_MODEL,
     timeout_seconds: float = GEMINI_TIMEOUT_SECONDS,
+    usage_out: dict[str, int | None] | None = None,
 ) -> dict[str, Any]:
     """Call Gemini Vision REST API and return validated nutrition label fields."""
     clean_key = (api_key or "").strip()
@@ -419,6 +420,13 @@ async def parse_nutrition_label_with_gemini(
         raise LabelVisionUpstreamError(
             "Réponse JSON invalide reçue de Vision IA."
         ) from exc
+
+    if usage_out is not None:
+        from app.services.ai_usage_service import extract_gemini_usage_tokens
+
+        prompt_tokens, response_tokens = extract_gemini_usage_tokens(envelope)
+        usage_out["prompt_tokens"] = prompt_tokens
+        usage_out["response_tokens"] = response_tokens
 
     raw_text = extract_text_from_gemini_envelope(envelope)
     try:

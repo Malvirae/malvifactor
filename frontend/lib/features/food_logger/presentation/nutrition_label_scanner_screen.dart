@@ -189,6 +189,7 @@ class _NutritionLabelScannerScreenState
 
       ParsedNutritionLabel? result;
       var fellBackToLocal = false;
+      String? aiBlockNotice;
 
       try {
         result = await ref.read(foodRepositoryProvider).parseNutritionLabelImage(
@@ -199,6 +200,18 @@ class _NutritionLabelScannerScreenState
       } on DioException catch (e) {
         if (CancelToken.isCancel(e)) {
           return;
+        }
+        final code = e.response?.statusCode;
+        if (code == 429 || code == 503) {
+          final data = e.response?.data;
+          if (data is Map) {
+            final detail = data['detail'];
+            if (detail is Map && detail['message'] != null) {
+              aiBlockNotice = detail['message'].toString();
+            } else if (detail is String && detail.trim().isNotEmpty) {
+              aiBlockNotice = detail.trim();
+            }
+          }
         }
         if (_isVisionFallbackError(e)) {
           fellBackToLocal = true;
@@ -220,7 +233,7 @@ class _NutritionLabelScannerScreenState
           _isScanning = false;
           _activeCancelToken = null;
           _lastResult = result;
-          _statusMessage =
+          _statusMessage = aiBlockNotice ??
               'Aucune valeur lisible détectée. Essayez avec une photo plus nette ou complétez manuellement.';
           _statusIsWarning = true;
         });

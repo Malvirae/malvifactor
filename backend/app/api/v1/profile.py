@@ -10,11 +10,19 @@ from app.core.timezone import local_today, to_local_date
 from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import FoodLog, TargetHistory, WeeklyCheckin, WeightLog
 from app.models.user import (
+    AppSetting,
     Sex,
     User,
     UserProfile,
 )
 from app.schemas.profile import ProfileResponse, ProfileUpdate
+from app.services.access_control import (
+    DEFAULT_AI_ENABLED,
+    DEFAULT_MAINTENANCE_BANNER,
+    SETTING_AI_ENABLED,
+    SETTING_MAINTENANCE_BANNER,
+    parse_bool_setting,
+)
 from app.services.tdee_engine import (
     calculate_macro_targets,
     compute_daily_tdee_series,
@@ -114,12 +122,36 @@ async def _get_or_create_profile(db: AsyncSession, user: User) -> UserProfile:
     return profile
 
 
-def _serialize_profile(profile: UserProfile, user: User) -> ProfileResponse:
+async def _load_runtime_app_flags(db: AsyncSession) -> tuple[bool, str]:
+    res = await db.execute(
+        select(AppSetting).where(
+            AppSetting.key.in_((SETTING_AI_ENABLED, SETTING_MAINTENANCE_BANNER))
+        )
+    )
+    by_key = {row.key: row.value for row in res.scalars().all()}
+    ai_enabled = parse_bool_setting(
+        by_key.get(SETTING_AI_ENABLED), default=DEFAULT_AI_ENABLED
+    )
+    banner = (
+        by_key.get(SETTING_MAINTENANCE_BANNER, DEFAULT_MAINTENANCE_BANNER) or ""
+    ).strip()
+    return ai_enabled, banner
+
+
+def _serialize_profile(
+    profile: UserProfile,
+    user: User,
+    *,
+    ai_enabled: bool = True,
+    maintenance_banner: str = "",
+) -> ProfileResponse:
     return ProfileResponse.model_validate(profile).model_copy(
         update={
             "is_admin": bool(user.is_admin),
             "household_id": user.household_id,
             "household_name": user.household.name if user.household is not None else None,
+            "ai_enabled": ai_enabled,
+            "maintenance_banner": maintenance_banner,
         }
     )
 
@@ -132,7 +164,13 @@ async def get_profile(
     """Retrieve the authenticated user's physiological profile, admin status, and household."""
     profile = await _get_or_create_profile(db, current_user)
     await refresh_profile_daily_tdee(db, profile, commit=True)
-    return _serialize_profile(profile, current_user)
+    ai_enabled, maintenance_banner = await _load_runtime_app_flags(db)
+    return _serialize_profile(
+        profile,
+        current_user,
+        ai_enabled=ai_enabled,
+        maintenance_banner=maintenance_banner,
+    )
 
 
 @router.put("", response_model=ProfileResponse)
@@ -320,7 +358,13 @@ async def update_profile(
 
     await db.commit()
     await db.refresh(profile)
-    return _serialize_profile(profile, current_user)
+    ai_enabled, maintenance_banner = await _load_runtime_app_flags(db)
+    return _serialize_profile(
+        profile,
+        current_user,
+        ai_enabled=ai_enabled,
+        maintenance_banner=maintenance_banner,
+    )
 
 
 @router.post("/reset-data")

@@ -285,9 +285,15 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
       }
     }
 
-    if (status == 503 || detailCode == 'ai_not_configured') {
+    if (status == 429) {
       return detailMessage ??
-          'L’estimation IA n’est pas configurée sur le serveur (clé GEMINI_API_KEY absente).';
+          'Quota IA journalier atteint. Remise à zéro à minuit.';
+    }
+    if (status == 503 ||
+        detailCode == 'ai_disabled' ||
+        detailCode == 'ai_not_configured') {
+      return detailMessage ??
+          'L’estimation IA est momentanément indisponible.';
     }
     if (e.type == DioExceptionType.connectionError ||
         e.type == DioExceptionType.connectionTimeout ||
