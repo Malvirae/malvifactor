@@ -35,6 +35,11 @@ from app.services.tdee_engine import (
     resolve_analytics_day_weight,
     upsert_target_history,
 )
+from app.services.weekly_recap_snapshot import (
+    resolve_weekly_recap_anchor_date,
+    snapshot_dict_to_weekly_recap,
+    weekly_recap_to_snapshot_dict,
+)
 
 router = APIRouter(prefix="/checkins", tags=["checkins"])
 
@@ -89,20 +94,54 @@ async def get_weekly_recap(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> WeeklyRecapResponse:
-    """Return the 7-day completed weekly recap with friendly coach narrative anytime."""
+    """Return the weekly recap strictly frozen on the latest accepted check-in.
+
+    1. Loads the latest accepted weekly check-in for the user.
+    2. If it stores a persisted `weekly_recap_snapshot`, returns that frozen
+       snapshot directly (zero drift).
+    3. Otherwise (legacy check-in before snapshot persistence), recomputes the
+       7-day recap strictly anchored on that check-in's local `Europe/Paris`
+       date (`[anchor - 7d, anchor - 1d]`) with both TDEE and weight-trend
+       series bounded to `anchor`.
+    4. If the user has no accepted check-in yet, anchors on the Monday of the
+       current week in `Europe/Paris` (last completed `L -> D` calendar week)
+       rather than a daily sliding window.
+    """
+    last_checkin_res = await db.execute(
+        select(WeeklyCheckin)
+        .where(
+            WeeklyCheckin.user_id == current_user.id,
+            WeeklyCheckin.accepted.is_(True),
+            is_real_weekly_checkin_clause(),
+        )
+        .order_by(desc(WeeklyCheckin.checkin_date), desc(WeeklyCheckin.created_at))
+        .limit(1)
+    )
+    last_checkin = last_checkin_res.scalar_one_or_none()
+
+    if last_checkin is not None and last_checkin.weekly_recap_snapshot is not None:
+        restored = snapshot_dict_to_weekly_recap(last_checkin.weekly_recap_snapshot)
+        if restored is not None:
+            return _serialize_weekly_recap(restored)
+
     profile = await _get_or_create_profile(db, current_user)
-    ref_date = local_today()
-    recap_start = ref_date - timedelta(days=7)
+    anchor_date = resolve_weekly_recap_anchor_date(
+        today=local_today(),
+        last_checkin_date=(
+            last_checkin.checkin_date if last_checkin is not None else None
+        ),
+    )
+    recap_start = anchor_date - timedelta(days=7)
     series = await compute_daily_tdee_series(
         db,
         profile,
         start_date=recap_start,
-        end_date=ref_date,
+        end_date=anchor_date,
     )
     recap = await compute_weekly_recap(
         db,
         profile,
-        checkin_date=ref_date,
+        checkin_date=anchor_date,
         series=series,
     )
     return _serialize_weekly_recap(recap)
@@ -181,6 +220,12 @@ async def accept_checkin(
             detail="Le check-in n'est disponible que la veille (Early) ou le jour prévu.",
         )
 
+    recap_snapshot = (
+        weekly_recap_to_snapshot_dict(comp.weekly_recap)
+        if comp.weekly_recap is not None
+        else None
+    )
+
     checkin = WeeklyCheckin(
         user_id=current_user.id,
         checkin_date=comp.checkin_date,
@@ -196,6 +241,7 @@ async def accept_checkin(
         new_fat_g=comp.new_fat_g,
         new_carbs_g=comp.new_carbs_g,
         accepted=True,
+        weekly_recap_snapshot=recap_snapshot,
     )
     db.add(checkin)
 
