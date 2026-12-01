@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:malvifactor/core/config/chart_preferences_provider.dart';
 import 'package:malvifactor/core/router/app_router.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/shared/widgets/signature_splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,6 +35,11 @@ class MalviFactorApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
       routerConfig: router,
+      builder: (context, child) {
+        return MalviFactorSplashOverlay(
+          child: child ?? const ColoredBox(color: kSplashOledBackground),
+        );
+      },
       locale: const Locale('fr', 'FR'),
       supportedLocales: const [Locale('fr', 'FR'), Locale('en', 'US')],
       localizationsDelegates: const [

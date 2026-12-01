@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import 'package:malvifactor/core/theme/app_theme.dart';
 import 'package:malvifactor/features/auth/presentation/login_screen.dart';
 import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/dashboard/presentation/dashboard_screen.dart';
@@ -14,6 +13,7 @@ import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/features/strategy/presentation/strategy_screen.dart';
 import 'package:malvifactor/shared/widgets/main_shell.dart';
 import 'package:malvifactor/shared/widgets/malvifactor_logo.dart';
+import 'package:malvifactor/shared/widgets/signature_splash_screen.dart';
 
 final List<GlobalKey<NavigatorState>> branchNavigatorKeys = [
   GlobalKey<NavigatorState>(debugLabel: 'dashboardBranch'),
@@ -127,55 +127,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   );
 });
 
-class _SplashScreen extends StatefulWidget {
+class _SplashScreen extends ConsumerWidget {
   const _SplashScreen();
 
   @override
-  State<_SplashScreen> createState() => _SplashScreenState();
-}
-
-class _SplashScreenState extends State<_SplashScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1100),
-    )..forward();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final splashCompleted = ref.watch(startupSplashCompletedProvider);
     return Scaffold(
-      backgroundColor: AppColors.background,
-      body: Center(
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (_, __) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              MalviFactorLogo(
-                size: 88,
-                progress: Curves.easeOutCubic.transform(_controller.value),
-              ),
-              const SizedBox(height: 18),
-              Opacity(
-                opacity: _controller.value,
-                child: const MalviFactorWordmark(fontSize: 22),
-              ),
-            ],
-          ),
-        ),
-      ),
+      backgroundColor: kSplashOledBackground,
+      body: splashCompleted
+          ? const Center(
+              child: MalviFactorLogo(size: 76, progress: 1.0),
+            )
+          : const SizedBox.expand(),
     );
   }
 }

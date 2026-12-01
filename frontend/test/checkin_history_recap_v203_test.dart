@@ -10,6 +10,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:malvifactor/features/auth/data/auth_repository.dart';
 import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
+import 'package:malvifactor/features/more/presentation/health_sync_screen.dart';
 import 'package:malvifactor/features/more/presentation/more_screen.dart';
 import 'package:malvifactor/features/more/presentation/widgets/weight_trend_algorithm_card.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
@@ -169,7 +170,7 @@ void main() {
   });
 
   testWidgets(
-    'StrategyScreen removes algorithm card, orders history DESC, and opens read-only recap modal for any check-in',
+    'StrategyScreen removes algorithm card, ignores taps on row text, and opens read-only recap ONLY via dedicated icon button',
     (tester) async {
       final completer = Completer<WeeklyRecapModel>();
       final fakeRepo = _FakeStrategyRepository(
@@ -230,12 +231,19 @@ void main() {
       final olderY = tester.getTopLeft(find.text('2100 kcal')).dy;
       expect(newerY, lessThan(olderY));
 
+      // Tapping the date, TDEE text, or calorie target MUST NOT trigger recap fetch
+      await tester.tap(find.text('2165 kcal'));
+      await tester.pump();
+      await tester.tap(find.text('TDEE 2565 kcal · 18 j loggés'));
+      await tester.pump();
+      expect(fakeRepo.requestedIds, isEmpty);
+
       // Every history row has its discrete 36x36 recap icon button with tooltip
       final iconButtons = find.byIcon(Icons.summarize_outlined);
       expect(iconButtons, findsNWidgets(2));
       expect(find.byTooltip('Bilan de la semaine'), findsNWidgets(2));
 
-      // Tap the first (newest) check-in's recap icon button
+      // Tap ONLY the dedicated icon button on the first (newest) check-in
       await tester.tap(iconButtons.first);
       await tester.pump();
 
@@ -259,7 +267,7 @@ void main() {
   );
 
   testWidgets(
-    'MoreScreen renders WeightTrendAlgorithmCard inside Préférences de suivi',
+    'MoreScreen keeps list clean without WeightTrendAlgorithmCard, and HealthSyncScreen hosts it',
     (tester) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -289,6 +297,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.byType(WeightTrendAlgorithmCard), findsNothing);
+      expect(find.text('Algorithme Tendance de poids'), findsNothing);
+
+      // Navigate into Santé & Synchronisation (Données & Synchronisation)
+      await tester.tap(find.text('Santé & Synchronisation'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HealthSyncScreen), findsOneWidget);
+      expect(find.text('Données & Synchronisation'), findsOneWidget);
+
       final scrollable = find.byWidgetPredicate(
         (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
       );
@@ -299,7 +317,6 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Préférences de suivi'), findsOneWidget);
       expect(find.byType(WeightTrendAlgorithmCard), findsOneWidget);
       expect(find.text('V2 (Recommandé)'), findsOneWidget);
       expect(find.text('V1 (Classique)'), findsOneWidget);

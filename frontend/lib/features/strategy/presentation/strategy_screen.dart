@@ -1198,97 +1198,86 @@ class _CheckinHistoryRowState extends State<CheckinHistoryRow> {
       padding: const EdgeInsets.only(bottom: 10),
       child: Container(
         decoration: AppTheme.matteCardDecoration(),
-        clipBehavior: Clip.antiAlias,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(16),
-            onTap: _loading ? null : _handleOpen,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-              child: Row(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          DateFormat('dd MMM yyyy', 'fr_FR')
-                              .format(item.checkinDate),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'TDEE ${item.calculatedTdeeKcal.round()} kcal · ${item.daysLoggedCount} j loggés',
-                          style: AppTheme.numericStyle(
-                            fontSize: 12,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
                   Text(
-                    '${item.newCalorieTarget.round()} kcal',
-                    style: AppTheme.numericStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.calories,
+                    DateFormat('dd MMM yyyy', 'fr_FR')
+                        .format(item.checkinDate),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Tooltip(
-                    message: 'Bilan de la semaine',
-                    child: Semantics(
-                      button: true,
-                      label: 'Bilan de la semaine',
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceElevated,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.10),
-                            width: 1,
-                          ),
-                        ),
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: _loading ? null : _handleOpen,
-                            child: Center(
-                              child: _loading
-                                  ? SizedBox(
-                                      width: 15,
-                                      height: 15,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: AppColors.calories
-                                            .withValues(alpha: 0.85),
-                                      ),
-                                    )
-                                  : Icon(
-                                      Icons.summarize_outlined,
-                                      size: 18,
-                                      color: AppColors.calories
-                                          .withValues(alpha: 0.88),
-                                    ),
-                            ),
-                          ),
-                        ),
-                      ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'TDEE ${item.calculatedTdeeKcal.round()} kcal · ${item.daysLoggedCount} j loggés',
+                    style: AppTheme.numericStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
                     ),
                   ),
                 ],
               ),
             ),
-          ),
+            const SizedBox(width: 10),
+            Text(
+              '${item.newCalorieTarget.round()} kcal',
+              style: AppTheme.numericStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: AppColors.calories,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Tooltip(
+              message: 'Bilan de la semaine',
+              child: Semantics(
+                button: true,
+                label: 'Bilan de la semaine',
+                child: PressableScale(
+                  onTap: _loading ? null : _handleOpen,
+                  scale: 0.91,
+                  haptic: true,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.12),
+                        width: 1,
+                      ),
+                    ),
+                    child: Center(
+                      child: _loading
+                          ? SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppColors.calories
+                                    .withValues(alpha: 0.85),
+                              ),
+                            )
+                          : Icon(
+                              Icons.summarize_outlined,
+                              size: 18,
+                              color: AppColors.calories
+                                  .withValues(alpha: 0.90),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

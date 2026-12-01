@@ -11,6 +11,7 @@ import 'package:malvifactor/features/analytics/providers/analytics_provider.dart
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/presentation/journal_screen.dart';
+import 'package:malvifactor/features/more/presentation/widgets/weight_trend_algorithm_card.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
 import 'package:malvifactor/shared/widgets/weight_entry_dialog.dart';
@@ -97,12 +98,13 @@ class HealthSyncScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hc = ref.watch(healthConnectProvider);
+    final profile = ref.watch(profileProvider).valueOrNull;
     final lastSyncText = hc.lastSyncedAt != null
         ? DateFormat('dd/MM/yyyy à HH:mm').format(hc.lastSyncedAt!)
         : 'Jamais synchronisé';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Santé & Synchronisation')),
+      appBar: AppBar(title: const Text('Données & Synchronisation')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
@@ -180,26 +182,29 @@ class HealthSyncScreen extends ConsumerWidget {
                 ],
                 const SizedBox(height: 12),
                 const Divider(height: 1, thickness: 0.6, color: Colors.white10),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                    'Synchro automatique au démarrage',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Importe automatiquement vos nouvelles pesées et masse grasse',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
+                Material(
+                  type: MaterialType.transparency,
+                  child: SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Synchro automatique au démarrage',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                     ),
+                    subtitle: const Text(
+                      'Importe automatiquement vos nouvelles pesées et masse grasse',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    value: hc.autoSyncEnabled,
+                    activeTrackColor: AppColors.calories,
+                    onChanged: hc.isSupported
+                        ? (val) => ref
+                            .read(healthConnectProvider.notifier)
+                            .setAutoSync(val)
+                        : null,
                   ),
-                  value: hc.autoSyncEnabled,
-                  activeTrackColor: AppColors.calories,
-                  onChanged: hc.isSupported
-                      ? (val) => ref
-                          .read(healthConnectProvider.notifier)
-                          .setAutoSync(val)
-                      : null,
                 ),
                 const SizedBox(height: 10),
                 ElevatedButton.icon(
@@ -229,77 +234,91 @@ class HealthSyncScreen extends ConsumerWidget {
               ],
             ),
           ),
+          if (profile != null) ...[
+            const SizedBox(height: 16),
+            WeightTrendAlgorithmCard(profile: profile),
+          ],
           const SizedBox(height: 16),
           Container(
             decoration: AppTheme.matteCardDecoration(),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: AppColors.weight.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(9),
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: AppColors.weight.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: const Icon(
+                        LucideIcons.scale,
+                        size: 17,
+                        color: AppColors.weight,
+                      ),
                     ),
-                    child: const Icon(
-                      LucideIcons.scale,
+                    title: const Text(
+                      'Saisir une pesée manuelle',
+                      style:
+                          TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Poids brut et pourcentage de masse grasse',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      LucideIcons.chevronRight,
                       size: 17,
-                      color: AppColors.weight,
+                      color: AppColors.textMuted,
                     ),
+                    onTap: () => showManualWeightDialog(context, ref),
                   ),
-                  title: const Text(
-                    'Saisir une pesée manuelle',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  const Divider(
+                    height: 1,
+                    thickness: 0.6,
+                    color: Colors.white10,
                   ),
-                  subtitle: const Text(
-                    'Poids brut et pourcentage de masse grasse',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
+                  ListTile(
+                    leading: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: AppColors.calories.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: const Icon(
+                        LucideIcons.sparkles,
+                        size: 17,
+                        color: AppColors.calories,
+                      ),
                     ),
-                  ),
-                  trailing: const Icon(
-                    LucideIcons.chevronRight,
-                    size: 17,
-                    color: AppColors.textMuted,
-                  ),
-                  onTap: () => showManualWeightDialog(context, ref),
-                ),
-                const Divider(height: 1, thickness: 0.6, color: Colors.white10),
-                ListTile(
-                  leading: Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: AppColors.calories.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(9),
+                    title: const Text(
+                      'Relancer l’assistant d’initialisation',
+                      style:
+                          TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                     ),
-                    child: const Icon(
-                      LucideIcons.sparkles,
+                    subtitle: const Text(
+                      'Recalibrer votre objectif et vos cibles initiales',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      LucideIcons.chevronRight,
                       size: 17,
-                      color: AppColors.calories,
+                      color: AppColors.textMuted,
                     ),
+                    onTap: () => context.push('/onboarding'),
                   ),
-                  title: const Text(
-                    'Relancer l’assistant d’initialisation',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Recalibrer votre objectif et vos cibles initiales',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  trailing: const Icon(
-                    LucideIcons.chevronRight,
-                    size: 17,
-                    color: AppColors.textMuted,
-                  ),
-                  onTap: () => context.push('/onboarding'),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 20),
@@ -316,38 +335,43 @@ class HealthSyncScreen extends ConsumerWidget {
           ),
           Container(
             decoration: AppTheme.matteCardDecoration(),
-            child: ListTile(
-              leading: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: AppColors.warning.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(9),
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              type: MaterialType.transparency,
+              child: ListTile(
+                leading: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: AppColors.warning.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: const Icon(
+                    LucideIcons.rotateCcw,
+                    size: 17,
+                    color: AppColors.warning,
+                  ),
                 ),
-                child: const Icon(
-                  LucideIcons.rotateCcw,
+                title: const Text(
+                  'Réinitialiser mes données',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.warning,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Efface journal, pesées, recettes et aliments perso',
+                  style:
+                      TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+                trailing: const Icon(
+                  LucideIcons.chevronRight,
                   size: 17,
-                  color: AppColors.warning,
+                  color: AppColors.textMuted,
                 ),
+                onTap: () => _confirmResetData(context, ref),
               ),
-              title: const Text(
-                'Réinitialiser mes données',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.warning,
-                ),
-              ),
-              subtitle: const Text(
-                'Efface journal, pesées, recettes et aliments perso',
-                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-              ),
-              trailing: const Icon(
-                LucideIcons.chevronRight,
-                size: 17,
-                color: AppColors.textMuted,
-              ),
-              onTap: () => _confirmResetData(context, ref),
             ),
           ),
         ],
