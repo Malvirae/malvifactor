@@ -131,11 +131,93 @@ void main() {
       expect(find.byType(ClipRRect), findsOneWidget);
       expect(find.text('Rechercher un aliment...'), findsOneWidget);
 
+      final glassSurfaceFinder = find.descendant(
+        of: find.byType(FloatingGlassSearchBar),
+        matching: find.byWidgetPredicate(
+          (w) => w is Material && w.color == const Color(0x66121622),
+        ),
+      );
+      expect(glassSurfaceFinder, findsOneWidget);
+
       await tester.tap(find.text('Rechercher un aliment...'));
       expect(searchTapped, isTrue);
 
       await tester.tap(find.byIcon(Icons.qr_code_scanner_rounded));
       expect(scannerTapped, isTrue);
+    });
+
+    testWidgets(
+        'CentralDomeRadialAnchor cancels cleanly when released outside any bubble and triggers action when released on a bubble',
+        (tester) async {
+      var shortTapCount = 0;
+      final triggeredActions = <DomeRadialAction>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: CentralDomeRadialAnchor(
+                visibleHeight: 71,
+                onShortTap: () => shortTapCount++,
+                onRadialAction: triggeredActions.add,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final plusFinder = find.byIcon(Icons.add_rounded);
+      final domeCenter = tester.getCenter(plusFinder);
+
+      // 1. Short tap triggers onShortTap only.
+      await tester.tapAt(domeCenter);
+      await tester.pumpAndSettle();
+      expect(shortTapCount, equals(1));
+      expect(triggeredActions, isEmpty);
+      expect(find.text('Scanner'), findsNothing);
+
+      // 2. Long press & release in place on '+' -> opens radial menu then cancels
+      //    immediately on release without firing any action or residual short tap.
+      final g1 = await tester.startGesture(domeCenter);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Scanner'), findsOneWidget);
+      expect(find.text('IA ✨'), findsOneWidget);
+      expect(find.text('Pesée'), findsOneWidget);
+
+      await g1.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Scanner'), findsNothing);
+      expect(triggeredActions, isEmpty);
+      expect(shortTapCount, equals(1));
+
+      // 3. Long press -> hover onto IA -> move back to void -> release => cancels cleanly.
+      final g2 = await tester.startGesture(domeCenter);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 350));
+      final aiCenter = Offset(domeCenter.dx, domeCenter.dy - kRadialArcRadius);
+      await g2.moveTo(aiCenter);
+      await tester.pump(const Duration(milliseconds: 120));
+      await g2.moveTo(domeCenter);
+      await tester.pump(const Duration(milliseconds: 120));
+      await g2.up();
+      await tester.pumpAndSettle();
+      expect(find.text('IA ✨'), findsNothing);
+      expect(triggeredActions, isEmpty);
+      expect(shortTapCount, equals(1));
+
+      // 4. Long press -> slide onto IA -> release => closes menu and fires aiEstimate!
+      final g3 = await tester.startGesture(domeCenter);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 350));
+      await g3.moveTo(aiCenter);
+      await tester.pump(const Duration(milliseconds: 120));
+      await g3.up();
+      await tester.pumpAndSettle();
+      expect(find.text('IA ✨'), findsNothing);
+      expect(triggeredActions, equals([DomeRadialAction.aiEstimate]));
+      expect(shortTapCount, equals(1));
     });
 
     testWidgets('CentralDomePlusButton handles short tap and long press cleanly',

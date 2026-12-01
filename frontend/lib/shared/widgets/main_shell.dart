@@ -91,9 +91,9 @@ const List<_RadialActionSpec> _kRadialActionSpecs = [
   ),
 ];
 
-const double _kRadialArcRadius = 122.0;
+const double kRadialArcRadius = 122.0;
 const double _kRadialBubbleSize = 56.0;
-const double _kRadialHitRadius = 46.0;
+const double kRadialHitRadius = 48.0;
 const double _kDomeIconCenterOffsetFromTop = 36.0;
 
 class MainShell extends ConsumerStatefulWidget {
@@ -109,7 +109,7 @@ class MainShell extends ConsumerStatefulWidget {
 }
 
 class _MainShellState extends ConsumerState<MainShell>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
   bool _otaChecked = false;
   bool _retryingConnection = false;
   late int _lastTabIndex;
@@ -117,16 +117,9 @@ class _MainShellState extends ConsumerState<MainShell>
   late final Animation<double> _tabOpacity;
   late final Animation<double> _tabScale;
 
-  // Central dome & long-press radial menu state
-  final GlobalKey _domeKey = GlobalKey();
-  late final AnimationController _radialController;
-  final ValueNotifier<int?> _hoveredRadialIndex = ValueNotifier<int?>(null);
-  OverlayEntry? _radialOverlayEntry;
+  final GlobalKey<CentralDomeRadialAnchorState> _domeRadialKey =
+      GlobalKey<CentralDomeRadialAnchorState>();
   bool _isRadialMenuOpen = false;
-  bool _isClosingRadial = false;
-  Offset _radialAnchorCenter = Offset.zero;
-  Rect _domeGlobalRect = Rect.zero;
-  double _domeBottomInset = 0.0;
 
   @override
   void initState() {
@@ -144,12 +137,6 @@ class _MainShellState extends ConsumerState<MainShell>
     _tabOpacity = Tween<double>(begin: 0.90, end: 1.0).animate(curved);
     _tabScale = Tween<double>(begin: 0.985, end: 1.0).animate(curved);
 
-    _radialController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 320),
-      reverseDuration: const Duration(milliseconds: 180),
-    );
-
     if (OtaUpdateService.isSupported && !_otaChecked) {
       _otaChecked = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -162,19 +149,8 @@ class _MainShellState extends ConsumerState<MainShell>
 
   @override
   void dispose() {
-    _removeRadialOverlayImmediate();
-    _hoveredRadialIndex.dispose();
-    _radialController.dispose();
     _tabTransitionController.dispose();
     super.dispose();
-  }
-
-  void _removeRadialOverlayImmediate() {
-    _radialOverlayEntry?.remove();
-    _radialOverlayEntry = null;
-    _isRadialMenuOpen = false;
-    _isClosingRadial = false;
-    _hoveredRadialIndex.value = null;
   }
 
   Future<void> _handleRetryConnection() async {
@@ -191,7 +167,7 @@ class _MainShellState extends ConsumerState<MainShell>
 
   void _onSelectTab(int index) {
     if (_isRadialMenuOpen) {
-      _closeRadialMenu();
+      _domeRadialKey.currentState?.dismissRadialMenu();
     }
     if (index == 0) {
       ref.invalidate(dashboardProvider);
@@ -218,119 +194,16 @@ class _MainShellState extends ConsumerState<MainShell>
     }
   }
 
-  Offset _radialBubbleCenterForSpec(_RadialActionSpec spec) {
-    final rad = spec.angleDeg * math.pi / 180.0;
-    return Offset(
-      _radialAnchorCenter.dx + _kRadialArcRadius * math.sin(rad),
-      _radialAnchorCenter.dy - _kRadialArcRadius * math.cos(rad),
+  void _onDomeShortTap() {
+    final activeJournalDate = ref.read(journalDateProvider);
+    openFoodLoggerSheet(
+      context,
+      targetDate: activeJournalDate,
+      autoFocusSearch: true,
     );
   }
 
-  int? _hitTestRadialBubble(Offset globalPos) {
-    int? bestIdx;
-    double bestDist = _kRadialHitRadius;
-    for (var i = 0; i < _kRadialActionSpecs.length; i++) {
-      final center = _radialBubbleCenterForSpec(_kRadialActionSpecs[i]);
-      final dist = (globalPos - center).distance;
-      if (dist <= bestDist) {
-        bestDist = dist;
-        bestIdx = i;
-      }
-    }
-    return bestIdx;
-  }
-
-  void _openRadialMenu() {
-    if (_isRadialMenuOpen) return;
-    final box = _domeKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return;
-
-    final topLeft = box.localToGlobal(Offset.zero);
-    final size = box.size;
-    _domeGlobalRect = topLeft & size;
-    _radialAnchorCenter = Offset(
-      topLeft.dx + size.width / 2,
-      topLeft.dy + _kDomeIconCenterOffsetFromTop,
-    );
-    _domeBottomInset = MediaQuery.viewPaddingOf(context).bottom;
-
-    HapticFeedback.mediumImpact();
-    _hoveredRadialIndex.value = null;
-    _isClosingRadial = false;
-    setState(() => _isRadialMenuOpen = true);
-
-    final overlay = Overlay.of(context, rootOverlay: true);
-    _radialOverlayEntry = OverlayEntry(
-      builder: (overlayContext) => _RadialActionOverlay(
-        controller: _radialController,
-        domeGlobalRect: _domeGlobalRect,
-        anchorCenter: _radialAnchorCenter,
-        bottomInset: _domeBottomInset,
-        hoveredIndexListenable: _hoveredRadialIndex,
-        onDismiss: () => _closeRadialMenu(),
-        onSelectAction: _triggerRadialAction,
-      ),
-    );
-    overlay.insert(_radialOverlayEntry!);
-
-    final disableAnim = MediaQuery.disableAnimationsOf(context);
-    if (disableAnim) {
-      _radialController.value = 1.0;
-    } else {
-      _radialController.forward(from: 0.0);
-    }
-  }
-
-  void _onDomeLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
-    if (!_isRadialMenuOpen || _isClosingRadial) return;
-    final hit = _hitTestRadialBubble(details.globalPosition);
-    if (hit != _hoveredRadialIndex.value) {
-      _hoveredRadialIndex.value = hit;
-      if (hit != null) {
-        HapticFeedback.selectionClick();
-      }
-    }
-  }
-
-  void _onDomeLongPressEnd(LongPressEndDetails details) {
-    if (!_isRadialMenuOpen || _isClosingRadial) return;
-    final selectedIdx =
-        _hoveredRadialIndex.value ?? _hitTestRadialBubble(details.globalPosition);
-    if (selectedIdx != null) {
-      _triggerRadialAction(_kRadialActionSpecs[selectedIdx].action);
-    }
-  }
-
-  Future<void> _closeRadialMenu({bool immediate = false}) async {
-    if (!_isRadialMenuOpen || _isClosingRadial) return;
-    _isClosingRadial = true;
-    _hoveredRadialIndex.value = null;
-
-    final disableAnim =
-        immediate || !mounted || MediaQuery.disableAnimationsOf(context);
-    if (!disableAnim) {
-      try {
-        await _radialController.reverse();
-      } catch (_) {
-        // Safe fallback if disposed mid-animation.
-      }
-    } else {
-      _radialController.value = 0.0;
-    }
-
-    _radialOverlayEntry?.remove();
-    _radialOverlayEntry = null;
-    _isClosingRadial = false;
-    if (mounted) {
-      setState(() => _isRadialMenuOpen = false);
-    } else {
-      _isRadialMenuOpen = false;
-    }
-  }
-
-  Future<void> _triggerRadialAction(DomeRadialAction action) async {
-    HapticFeedback.lightImpact();
-    await _closeRadialMenu(immediate: true);
+  void _onDomeRadialAction(DomeRadialAction action) {
     if (!mounted) return;
     final activeJournalDate = ref.read(journalDateProvider);
     switch (action) {
@@ -349,20 +222,6 @@ class _MainShellState extends ConsumerState<MainShell>
       case DomeRadialAction.weight:
         showManualWeightDialog(context, ref);
     }
-  }
-
-  void _onDomeShortTap() {
-    if (_isRadialMenuOpen) {
-      _closeRadialMenu();
-      return;
-    }
-    HapticFeedback.lightImpact();
-    final activeJournalDate = ref.read(journalDateProvider);
-    openFoodLoggerSheet(
-      context,
-      targetDate: activeJournalDate,
-      autoFocusSearch: true,
-    );
   }
 
   @override
@@ -397,7 +256,7 @@ class _MainShellState extends ConsumerState<MainShell>
       canPop: !_isRadialMenuOpen,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _isRadialMenuOpen) {
-          _closeRadialMenu();
+          _domeRadialKey.currentState?.dismissRadialMenu();
         }
       },
       child: Scaffold(
@@ -435,40 +294,34 @@ class _MainShellState extends ConsumerState<MainShell>
                     ),
                   ),
 
-                  // 2. Soft transparent -> OLED black bottom fade behind the
-                  //    floating frosted-glass search bar & dome crest.
+                  // 2. Subtle OLED fade concentrated strictly at the very bottom
+                  //    seam (around the dome base / nav bar edge) so scrollable
+                  //    cards remain clearly visible behind the frosted search pill.
                   Positioned(
                     left: 0,
                     right: 0,
                     bottom: navBarTotalHeight,
-                    height: showSearchBar ? 94.0 : 28.0,
+                    height: 30.0,
                     child: IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            colors: showSearchBar
-                                ? [
-                                    AppColors.background.withValues(alpha: 0.0),
-                                    AppColors.background.withValues(alpha: 0.68),
-                                    AppColors.background.withValues(alpha: 0.94),
-                                  ]
-                                : [
-                                    AppColors.background.withValues(alpha: 0.0),
-                                    AppColors.background.withValues(alpha: 0.72),
-                                  ],
-                            stops: showSearchBar
-                                ? const [0.0, 0.56, 1.0]
-                                : const [0.0, 1.0],
+                            colors: [
+                              AppColors.background.withValues(alpha: 0.0),
+                              AppColors.background.withValues(alpha: 0.52),
+                              AppColors.background.withValues(alpha: 0.86),
+                            ],
+                            stops: const [0.0, 0.55, 1.0],
                           ),
                         ),
                       ),
                     ),
                   ),
 
-                  // 3. Floating frosted-glass search bar positioned 11 px above
-                  //    the protruding dome crest (never overlaps the dome).
+                  // 3. Floating translucent smoked-glass search bar positioned
+                  //    11 px above the protruding dome crest (never overlaps dome).
                   if (showSearchBar)
                     Positioned(
                       left: 14,
@@ -550,23 +403,25 @@ class _MainShellState extends ConsumerState<MainShell>
                     ),
                   ),
 
-                  // 5. Cut-off central dome `+` button anchored to bottom edge
-                  //    of screen, protruding 13 px cleanly above the nav bar.
+                  // 5. Cut-off central dome `+` button with pure hold-drag-release
+                  //    radial action menu anchored at the bottom center of screen.
                   Positioned(
                     left: 0,
                     right: 0,
                     bottom: 0,
                     child: Align(
                       alignment: Alignment.bottomCenter,
-                      child: CentralDomePlusButton(
-                        domeKey: _domeKey,
+                      child: CentralDomeRadialAnchor(
+                        key: _domeRadialKey,
                         visibleHeight:
                             navBarTotalHeight + kMainShellDomeProtrusion,
-                        openProgress: _radialController,
-                        onTap: _onDomeShortTap,
-                        onLongPressStart: (_) => _openRadialMenu(),
-                        onLongPressMoveUpdate: _onDomeLongPressMoveUpdate,
-                        onLongPressEnd: _onDomeLongPressEnd,
+                        onShortTap: _onDomeShortTap,
+                        onRadialAction: _onDomeRadialAction,
+                        onMenuOpenChanged: (open) {
+                          if (_isRadialMenuOpen != open && mounted) {
+                            setState(() => _isRadialMenuOpen = open);
+                          }
+                        },
                       ),
                     ),
                   ),
@@ -576,6 +431,235 @@ class _MainShellState extends ConsumerState<MainShell>
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Self-contained cut-off dome `+` anchor implementing the exact hold-drag-release
+/// radial menu lifecycle:
+/// - Short tap (`onTap`) -> [onShortTap]
+/// - Long press (`onLongPressStart`) -> opens radial arc overlay (`hovered = null`)
+/// - Drag (`onLongPressMoveUpdate`) -> highlights hovered bubble + selection haptic
+/// - Release (`onLongPressEnd` / `onLongPressCancel`):
+///   - On a bubble -> closes overlay immediately and triggers [onRadialAction]
+///   - Outside any bubble (void or `+` dome) -> cancels & retracts immediately,
+///     staying on the current screen with zero residual `onTap`.
+class CentralDomeRadialAnchor extends StatefulWidget {
+  const CentralDomeRadialAnchor({
+    super.key,
+    required this.visibleHeight,
+    required this.onShortTap,
+    required this.onRadialAction,
+    this.onMenuOpenChanged,
+  });
+
+  final double visibleHeight;
+  final VoidCallback onShortTap;
+  final ValueChanged<DomeRadialAction> onRadialAction;
+  final ValueChanged<bool>? onMenuOpenChanged;
+
+  @override
+  State<CentralDomeRadialAnchor> createState() =>
+      CentralDomeRadialAnchorState();
+}
+
+class CentralDomeRadialAnchorState extends State<CentralDomeRadialAnchor>
+    with SingleTickerProviderStateMixin {
+  final GlobalKey _domeKey = GlobalKey();
+  late final AnimationController _radialController;
+  final ValueNotifier<int?> _hoveredRadialIndex = ValueNotifier<int?>(null);
+
+  OverlayEntry? _radialOverlayEntry;
+  bool _isRadialMenuOpen = false;
+  bool _isClosingRadial = false;
+  bool _longPressActive = false;
+  DateTime? _lastLongPressEndAt;
+
+  Offset _radialAnchorCenter = Offset.zero;
+  Rect _domeGlobalRect = Rect.zero;
+  double _domeBottomInset = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _radialController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+      reverseDuration: const Duration(milliseconds: 170),
+    );
+  }
+
+  @override
+  void dispose() {
+    _removeRadialOverlayImmediate();
+    _hoveredRadialIndex.dispose();
+    _radialController.dispose();
+    super.dispose();
+  }
+
+  void _removeRadialOverlayImmediate() {
+    _radialOverlayEntry?.remove();
+    _radialOverlayEntry = null;
+    _isRadialMenuOpen = false;
+    _isClosingRadial = false;
+    _longPressActive = false;
+    _hoveredRadialIndex.value = null;
+  }
+
+  Offset _radialBubbleCenterForSpec(_RadialActionSpec spec) {
+    final rad = spec.angleDeg * math.pi / 180.0;
+    return Offset(
+      _radialAnchorCenter.dx + kRadialArcRadius * math.sin(rad),
+      _radialAnchorCenter.dy - kRadialArcRadius * math.cos(rad),
+    );
+  }
+
+  int? _hitTestRadialBubble(Offset globalPos) {
+    int? bestIdx;
+    double bestDist = kRadialHitRadius;
+    for (var i = 0; i < _kRadialActionSpecs.length; i++) {
+      final center = _radialBubbleCenterForSpec(_kRadialActionSpecs[i]);
+      final dist = (globalPos - center).distance;
+      if (dist <= bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  void _openRadialMenu() {
+    if (_isRadialMenuOpen) return;
+    final box = _domeKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+
+    final topLeft = box.localToGlobal(Offset.zero);
+    final size = box.size;
+    _domeGlobalRect = topLeft & size;
+    _radialAnchorCenter = Offset(
+      topLeft.dx + size.width / 2,
+      topLeft.dy + _kDomeIconCenterOffsetFromTop,
+    );
+    _domeBottomInset = MediaQuery.viewPaddingOf(context).bottom;
+
+    HapticFeedback.lightImpact();
+    _hoveredRadialIndex.value = null;
+    _isClosingRadial = false;
+    _longPressActive = true;
+    _isRadialMenuOpen = true;
+    widget.onMenuOpenChanged?.call(true);
+
+    final overlay = Overlay.of(context, rootOverlay: true);
+    _radialOverlayEntry = OverlayEntry(
+      builder: (_) => _RadialActionOverlay(
+        controller: _radialController,
+        domeGlobalRect: _domeGlobalRect,
+        anchorCenter: _radialAnchorCenter,
+        bottomInset: _domeBottomInset,
+        hoveredIndexListenable: _hoveredRadialIndex,
+        onDismiss: () => dismissRadialMenu(),
+        onSelectAction: _triggerRadialAction,
+      ),
+    );
+    overlay.insert(_radialOverlayEntry!);
+
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (disableAnim) {
+      _radialController.value = 1.0;
+    } else {
+      _radialController.forward(from: 0.0);
+    }
+  }
+
+  void _onLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
+    if (!_isRadialMenuOpen || _isClosingRadial) return;
+    final hit = _hitTestRadialBubble(details.globalPosition);
+    if (hit != _hoveredRadialIndex.value) {
+      _hoveredRadialIndex.value = hit;
+      if (hit != null) {
+        HapticFeedback.selectionClick();
+      }
+    }
+  }
+
+  void _onLongPressEnd(LongPressEndDetails details) {
+    _longPressActive = false;
+    _lastLongPressEndAt = DateTime.now();
+    if (!_isRadialMenuOpen || _isClosingRadial) return;
+
+    final hitAtRelease = _hitTestRadialBubble(details.globalPosition);
+    if (hitAtRelease != null) {
+      _triggerRadialAction(_kRadialActionSpecs[hitAtRelease].action);
+    } else {
+      // Released in the void or back over the '+' dome -> cancel immediately.
+      dismissRadialMenu();
+    }
+  }
+
+  void _onLongPressCancel() {
+    if (!_longPressActive && !_isRadialMenuOpen) return;
+    _longPressActive = false;
+    _lastLongPressEndAt = DateTime.now();
+    if (_isRadialMenuOpen && !_isClosingRadial) {
+      dismissRadialMenu();
+    }
+  }
+
+  Future<void> dismissRadialMenu({bool immediate = false}) async {
+    if (!_isRadialMenuOpen || _isClosingRadial) return;
+    _isClosingRadial = true;
+    _hoveredRadialIndex.value = null;
+
+    final disableAnim =
+        immediate || !mounted || MediaQuery.disableAnimationsOf(context);
+    if (!disableAnim) {
+      try {
+        await _radialController.reverse();
+      } catch (_) {
+        // Safe fallback if disposed mid-animation.
+      }
+    } else {
+      _radialController.value = 0.0;
+    }
+
+    _radialOverlayEntry?.remove();
+    _radialOverlayEntry = null;
+    _isClosingRadial = false;
+    _isRadialMenuOpen = false;
+    _longPressActive = false;
+    widget.onMenuOpenChanged?.call(false);
+  }
+
+  Future<void> _triggerRadialAction(DomeRadialAction action) async {
+    HapticFeedback.lightImpact();
+    await dismissRadialMenu(immediate: true);
+    if (!mounted) return;
+    widget.onRadialAction(action);
+  }
+
+  void _onShortTap() {
+    if (_isRadialMenuOpen || _longPressActive) return;
+    final lastEnd = _lastLongPressEndAt;
+    if (lastEnd != null &&
+        DateTime.now().difference(lastEnd) <
+            const Duration(milliseconds: 220)) {
+      return;
+    }
+    HapticFeedback.lightImpact();
+    widget.onShortTap();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CentralDomePlusButton(
+      domeKey: _domeKey,
+      visibleHeight: widget.visibleHeight,
+      openProgress: _radialController,
+      onTap: _onShortTap,
+      onLongPressStart: (_) => _openRadialMenu(),
+      onLongPressMoveUpdate: _onLongPressMoveUpdate,
+      onLongPressEnd: _onLongPressEnd,
+      onLongPressCancel: _onLongPressCancel,
     );
   }
 }
@@ -599,30 +683,30 @@ class FloatingGlassSearchBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(26),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.44),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
+            color: Colors.black.withValues(alpha: 0.34),
+            blurRadius: 16,
+            offset: const Offset(0, 5),
           ),
         ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(26),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          filter: ImageFilter.blur(sigmaX: 11, sigmaY: 11),
           child: Material(
-            color: const Color(0xB812151F),
+            color: const Color(0x66121622), // #121622 @ 40% opacity
             child: InkWell(
               onTap: onTapSearch,
               borderRadius: BorderRadius.circular(26),
-              splashColor: Colors.white.withValues(alpha: 0.06),
-              highlightColor: Colors.white.withValues(alpha: 0.03),
+              splashColor: Colors.white.withValues(alpha: 0.08),
+              highlightColor: Colors.white.withValues(alpha: 0.04),
               child: Container(
                 height: kMainShellSearchBarHeight,
                 padding: const EdgeInsets.only(left: 16, right: 6),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(26),
                   border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.10),
+                    color: Colors.white.withValues(alpha: 0.14),
                     width: 1,
                   ),
                 ),
@@ -631,7 +715,7 @@ class FloatingGlassSearchBar extends StatelessWidget {
                     const Icon(
                       LucideIcons.search,
                       size: 17,
-                      color: AppColors.textSecondary,
+                      color: Color(0xFFD1D5DB),
                     ),
                     const SizedBox(width: 10),
                     const Expanded(
@@ -640,9 +724,15 @@ class FloatingGlassSearchBar extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: AppColors.textSecondary,
+                          color: Color(0xFFD1D5DB),
                           fontSize: 13.5,
                           fontWeight: FontWeight.w500,
+                          shadows: [
+                            Shadow(
+                              color: Color(0x88000000),
+                              blurRadius: 4,
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -654,7 +744,7 @@ class FloatingGlassSearchBar extends StatelessWidget {
                       icon: const Icon(
                         Icons.qr_code_scanner_rounded,
                         size: 19.5,
-                        color: AppColors.textSecondary,
+                        color: Color(0xFFE5E7EB),
                       ),
                     ),
                   ],
@@ -681,6 +771,7 @@ class CentralDomePlusButton extends StatefulWidget {
     this.onLongPressStart,
     this.onLongPressMoveUpdate,
     this.onLongPressEnd,
+    this.onLongPressCancel,
   });
 
   final GlobalKey? domeKey;
@@ -690,6 +781,7 @@ class CentralDomePlusButton extends StatefulWidget {
   final GestureLongPressStartCallback? onLongPressStart;
   final GestureLongPressMoveUpdateCallback? onLongPressMoveUpdate;
   final GestureLongPressEndCallback? onLongPressEnd;
+  final VoidCallback? onLongPressCancel;
 
   @override
   State<CentralDomePlusButton> createState() => _CentralDomePlusButtonState();
@@ -724,6 +816,10 @@ class _CentralDomePlusButtonState extends State<CentralDomePlusButton> {
           },
           onLongPressMoveUpdate: widget.onLongPressMoveUpdate,
           onLongPressEnd: widget.onLongPressEnd,
+          onLongPressCancel: () {
+            _setPressed(false);
+            widget.onLongPressCancel?.call();
+          },
           child: AnimatedScale(
             scale: (!disableAnim && _pressed) ? 0.94 : 1.0,
             alignment: Alignment.bottomCenter,
@@ -931,7 +1027,7 @@ class _RadialActionOverlay extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Dimmed & lightly blurred backdrop (tap outside to close)
+          // Dimmed & lightly blurred backdrop
           AnimatedBuilder(
             animation: backdropAnim,
             builder: (context, _) {
@@ -965,7 +1061,7 @@ class _RadialActionOverlay extends StatelessWidget {
             ),
 
           // Synchronized crisp dome button sitting on top of the blurred backdrop,
-          // smoothly rotating '+' -> '×' and dismissing on tap.
+          // smoothly rotating '+' -> '×'.
           Positioned(
             left: domeGlobalRect.left - 18,
             top: domeGlobalRect.top - 18,
@@ -1014,13 +1110,13 @@ class _RadialActionBubbleItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final rad = spec.angleDeg * math.pi / 180.0;
     final targetOffset = Offset(
-      _kRadialArcRadius * math.sin(rad),
-      -_kRadialArcRadius * math.cos(rad),
+      kRadialArcRadius * math.sin(rad),
+      -kRadialArcRadius * math.cos(rad),
     );
 
-    // 35 ms stagger across 320 ms total animation duration.
-    final double startFraction = (index * 35.0 / 320.0).clamp(0.0, 0.5);
-    final double endFraction = ((245.0 + index * 35.0) / 320.0).clamp(0.6, 1.0);
+    // 35 ms stagger across 300 ms total animation duration.
+    final double startFraction = (index * 35.0 / 300.0).clamp(0.0, 0.5);
+    final double endFraction = ((225.0 + index * 35.0) / 300.0).clamp(0.6, 1.0);
     final curved = CurvedAnimation(
       parent: controller,
       curve: Interval(startFraction, endFraction, curve: Curves.easeOutBack),
@@ -1056,7 +1152,7 @@ class _RadialActionBubbleItem extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     AnimatedScale(
-                      scale: (!disableAnimations && isHovered) ? 1.15 : 1.0,
+                      scale: (!disableAnimations && isHovered) ? 1.12 : 1.0,
                       duration: disableAnimations
                           ? Duration.zero
                           : const Duration(milliseconds: 110),
@@ -1075,7 +1171,7 @@ class _RadialActionBubbleItem extends StatelessWidget {
                                     Color.lerp(
                                       AppColors.surfaceElevated,
                                       spec.accentColor,
-                                      isHovered ? 0.30 : 0.16,
+                                      isHovered ? 0.34 : 0.16,
                                     )!,
                                     const Color(0xFF12151E),
                                   ],
@@ -1083,12 +1179,12 @@ class _RadialActionBubbleItem extends StatelessWidget {
                           border: Border.all(
                             color: spec.useAiGradient
                                 ? Colors.white.withValues(
-                                    alpha: isHovered ? 0.85 : 0.38,
+                                    alpha: isHovered ? 0.92 : 0.38,
                                   )
                                 : spec.accentColor.withValues(
-                                    alpha: isHovered ? 0.95 : 0.60,
+                                    alpha: isHovered ? 1.0 : 0.60,
                                   ),
-                            width: isHovered ? 2.0 : 1.35,
+                            width: isHovered ? 2.1 : 1.35,
                           ),
                           boxShadow: [
                             BoxShadow(
@@ -1098,10 +1194,10 @@ class _RadialActionBubbleItem extends StatelessWidget {
                             ),
                             BoxShadow(
                               color: spec.accentColor.withValues(
-                                alpha: isHovered ? 0.45 : 0.24,
+                                alpha: isHovered ? 0.52 : 0.24,
                               ),
-                              blurRadius: isHovered ? 20 : 12,
-                              spreadRadius: isHovered ? 1 : 0,
+                              blurRadius: isHovered ? 22 : 12,
+                              spreadRadius: isHovered ? 1.5 : 0,
                             ),
                           ],
                         ),
@@ -1125,7 +1221,7 @@ class _RadialActionBubbleItem extends StatelessWidget {
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
                           color: isHovered
-                              ? spec.accentColor.withValues(alpha: 0.65)
+                              ? spec.accentColor.withValues(alpha: 0.72)
                               : Colors.white.withValues(alpha: 0.10),
                           width: 0.8,
                         ),
