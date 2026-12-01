@@ -14,6 +14,7 @@ from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import FoodLog
 from app.models.user import User
 from app.services.access_control import can_access_food, can_access_recipe
+from app.services.food_log_scaling import resolve_free_log_update
 from app.services.tdee_engine import get_targets_for_date, refresh_profile_daily_tdee
 from app.schemas.logs import (
     DayLogsResponse,
@@ -235,7 +236,11 @@ async def create_food_log(
         fat_g = round(recipe.fat_per_100g * factor, 2)
         carbs_g = round(recipe.carbs_per_100g * factor, 2)
     else:
-        qty = payload.quantity_g if payload.quantity_g is not None else 1.0
+        qty = (
+            payload.quantity_g
+            if (payload.quantity_g is not None and payload.quantity_g > 0.0)
+            else 0.0
+        )
         kcal = round(payload.kcal or 0.0, 2)
         protein_g = round(payload.protein_g or 0.0, 2)
         fat_g = round(payload.fat_g or 0.0, 2)
@@ -341,7 +346,11 @@ async def batch_create_food_logs(
             fat_g = round(recipe.fat_per_100g * factor, 2)
             carbs_g = round(recipe.carbs_per_100g * factor, 2)
         else:
-            qty = item.quantity_g if item.quantity_g is not None else 1.0
+            qty = (
+                item.quantity_g
+                if (item.quantity_g is not None and item.quantity_g > 0.0)
+                else 0.0
+            )
             kcal = round(item.kcal or 0.0, 2)
             protein_g = round(item.protein_g or 0.0, 2)
             fat_g = round(item.fat_g or 0.0, 2)
@@ -415,15 +424,17 @@ async def _get_owned_log(
 
 
 @router.put("/{log_id}", response_model=FoodLogItem)
+@router.patch("/{log_id}", response_model=FoodLogItem)
 async def update_food_log(
     log_id: UUID,
     payload: FoodLogUpdate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> FoodLogItem:
-    """Update a food log entry, recalculating macros if linked to a food/recipe."""
+    """Update a food log entry, recalculating macros proportionally for foods, recipes, and free logs."""
     log = await _get_owned_log(db, log_id, current_user.id)
     original_date = log.logged_date
+    old_quantity_g = float(log.quantity_g)
 
     if payload.logged_date is not None:
         log.logged_date = payload.logged_date
@@ -466,32 +477,41 @@ async def update_food_log(
         res = await db.execute(select(Recipe).where(Recipe.id == log.recipe_id))
         recipe = res.scalar_one_or_none()
 
-    if payload.quantity_g is not None:
-        log.quantity_g = payload.quantity_g
+    if food is not None or recipe is not None:
+        if payload.quantity_g is not None:
+            log.quantity_g = payload.quantity_g
 
-    if payload.quantity_g is not None or relinked_food:
-        if food is not None:
-            factor = log.quantity_g / 100.0
-            log.kcal = round(food.kcal_per_100g * factor, 2)
-            log.protein_g = round(food.protein_per_100g * factor, 2)
-            log.fat_g = round(food.fat_per_100g * factor, 2)
-            log.carbs_g = round(food.carbs_per_100g * factor, 2)
-        elif recipe is not None:
-            factor = log.quantity_g / 100.0
-            log.kcal = round(recipe.kcal_per_100g * factor, 2)
-            log.protein_g = round(recipe.protein_per_100g * factor, 2)
-            log.fat_g = round(recipe.fat_per_100g * factor, 2)
-            log.carbs_g = round(recipe.carbs_per_100g * factor, 2)
-
-    if food is None and recipe is None:
-        if payload.kcal is not None:
-            log.kcal = round(payload.kcal, 2)
-        if payload.protein_g is not None:
-            log.protein_g = round(payload.protein_g, 2)
-        if payload.fat_g is not None:
-            log.fat_g = round(payload.fat_g, 2)
-        if payload.carbs_g is not None:
-            log.carbs_g = round(payload.carbs_g, 2)
+        if payload.quantity_g is not None or relinked_food:
+            if food is not None:
+                factor = log.quantity_g / 100.0
+                log.kcal = round(food.kcal_per_100g * factor, 2)
+                log.protein_g = round(food.protein_per_100g * factor, 2)
+                log.fat_g = round(food.fat_per_100g * factor, 2)
+                log.carbs_g = round(food.carbs_per_100g * factor, 2)
+            elif recipe is not None:
+                factor = log.quantity_g / 100.0
+                log.kcal = round(recipe.kcal_per_100g * factor, 2)
+                log.protein_g = round(recipe.protein_per_100g * factor, 2)
+                log.fat_g = round(recipe.fat_per_100g * factor, 2)
+                log.carbs_g = round(recipe.carbs_per_100g * factor, 2)
+    else:
+        scaled = resolve_free_log_update(
+            old_quantity_g=old_quantity_g,
+            old_kcal=float(log.kcal),
+            old_protein_g=float(log.protein_g),
+            old_fat_g=float(log.fat_g),
+            old_carbs_g=float(log.carbs_g),
+            new_quantity_g=payload.quantity_g,
+            new_kcal=payload.kcal,
+            new_protein_g=payload.protein_g,
+            new_fat_g=payload.fat_g,
+            new_carbs_g=payload.carbs_g,
+        )
+        log.quantity_g = scaled.quantity_g
+        log.kcal = scaled.kcal
+        log.protein_g = scaled.protein_g
+        log.fat_g = scaled.fat_g
+        log.carbs_g = scaled.carbs_g
 
     await db.commit()
     await db.refresh(log)

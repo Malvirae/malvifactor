@@ -273,7 +273,11 @@ async def get_food_suggestions(
         )
 
         if key not in global_last_qty:
-            global_last_qty[key] = float(log.quantity_g) if log.quantity_g > 0 else 1.0
+            global_last_qty[key] = (
+                float(log.quantity_g)
+                if log.quantity_g > 0
+                else (0.0 if key[0] == "quick" else 1.0)
+            )
             global_last_dt[key] = log_dt
             if key[0] == "quick":
                 global_quick_log[str(key[1])] = log
@@ -287,7 +291,11 @@ async def get_food_suggestions(
                 window_scores[key] = window_scores.get(key, 0.0) + weight
                 window_counts[key] = window_counts.get(key, 0) + 1
                 if key not in window_last_qty:
-                    window_last_qty[key] = float(log.quantity_g) if log.quantity_g > 0 else 1.0
+                    window_last_qty[key] = (
+                        float(log.quantity_g)
+                        if log.quantity_g > 0
+                        else (0.0 if key[0] == "quick" else 1.0)
+                    )
                     window_last_dt[key] = log_dt
                     if key[0] == "quick":
                         window_quick_log[str(key[1])] = log
@@ -962,7 +970,7 @@ async def search_foods_grouped(
                 n_name = normalize_search_text(log.custom_name)
                 if not all(t in n_name for t in tokens):
                     continue
-                qty = float(log.quantity_g) if log.quantity_g > 0 else 1.0
+                qty = float(log.quantity_g) if log.quantity_g > 0 else 0.0
                 score = _score_text_match(norm_query, tokens, n_name) + min(40.0, cnt * 4.0)
                 item = GroupedFoodItem(
                     id=log.id,

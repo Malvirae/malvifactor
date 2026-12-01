@@ -82,11 +82,13 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   final _quickNameController = TextEditingController();
+  final _quickWeightController = TextEditingController();
   final _quickKcalController = TextEditingController(text: '0');
   final _quickProteinController = TextEditingController(text: '0');
   final _quickFatController = TextEditingController(text: '0');
   final _quickCarbsController = TextEditingController(text: '0');
 
+  final _quickWeightFocusNode = FocusNode();
   final _quickKcalFocusNode = FocusNode();
   final _quickProteinFocusNode = FocusNode();
   final _quickFatFocusNode = FocusNode();
@@ -185,10 +187,12 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
     _searchController.dispose();
     _searchFocusNode.dispose();
     _quickNameController.dispose();
+    _quickWeightController.dispose();
     _quickKcalController.dispose();
     _quickProteinController.dispose();
     _quickFatController.dispose();
     _quickCarbsController.dispose();
+    _quickWeightFocusNode.dispose();
     _quickKcalFocusNode.dispose();
     _quickProteinFocusNode.dispose();
     _quickFatFocusNode.dispose();
@@ -896,6 +900,10 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       return;
     }
 
+    final weightParsed =
+        double.tryParse(_quickWeightController.text.replaceAll(',', '.').trim());
+    final weightG =
+        (weightParsed != null && weightParsed > 0) ? weightParsed : null;
     final protein =
         double.tryParse(_quickProteinController.text.replaceAll(',', '.')) ??
             0;
@@ -908,12 +916,14 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       HapticFeedback.lightImpact();
       ref.read(foodBasketProvider.notifier).addQuickAdd(
             name: name,
+            quantityG: weightG ?? 0.0,
             kcal: kcal,
             proteinG: protein,
             fatG: fat,
             carbsG: carbs,
           );
       _quickNameController.clear();
+      _quickWeightController.clear();
       _quickKcalController.text = '0';
       _quickProteinController.text = '0';
       _quickFatController.text = '0';
@@ -935,6 +945,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
             loggedDate: widget.targetDate,
             loggedTime: TimeOfDay(hour: hour, minute: 0),
             customName: name,
+            quantityG: weightG,
             kcal: kcal,
             proteinG: protein,
             fatG: fat,
@@ -1709,6 +1720,11 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
             if (item.isQuickAdd) {
               setState(() {
                 _quickNameController.text = item.name;
+                _quickWeightController.text = item.lastQuantityG > 0
+                    ? item.lastQuantityG.toStringAsFixed(
+                        item.lastQuantityG % 1 == 0 ? 0 : 1,
+                      )
+                    : '';
                 _quickKcalController.text =
                     item.previewKcal.toStringAsFixed(item.previewKcal % 1 == 0 ? 0 : 1);
                 _quickProteinController.text =
@@ -1912,19 +1928,42 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
           ),
         ),
         const SizedBox(height: 12),
-        TextField(
-          controller: _quickKcalController,
-          focusNode: _quickKcalFocusNode,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: 'Calories (kcal)',
-            labelStyle: const TextStyle(color: AppColors.calories),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide:
-                  const BorderSide(color: AppColors.calories, width: 1.5),
+        Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: TextField(
+                controller: _quickKcalController,
+                focusNode: _quickKcalFocusNode,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Calories (kcal)',
+                  labelStyle: const TextStyle(color: AppColors.calories),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide:
+                        const BorderSide(color: AppColors.calories, width: 1.5),
+                  ),
+                ),
+              ),
             ),
-          ),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: TextField(
+                controller: _quickWeightController,
+                focusNode: _quickWeightFocusNode,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Poids (g)',
+                  hintText: 'Optionnel',
+                  suffixText: 'g',
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         Row(

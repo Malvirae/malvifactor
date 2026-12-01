@@ -273,6 +273,7 @@ class PortionAwareQuantitySection extends StatefulWidget {
     this.isRecipe = false,
     this.defaultToPortions = false,
     this.showGramQuickChips = false,
+    this.allowEmptyInitial = false,
     this.autofocus = false,
     this.trailingBesideInput,
     this.onSaveServing,
@@ -288,6 +289,7 @@ class PortionAwareQuantitySection extends StatefulWidget {
   final bool isRecipe;
   final bool defaultToPortions;
   final bool showGramQuickChips;
+  final bool allowEmptyInitial;
   final bool autofocus;
   final Widget? trailingBesideInput;
   final Future<bool> Function(double? servingSizeG, String? servingLabel)?
@@ -334,25 +336,32 @@ class _PortionAwareQuantitySectionState
             : null;
     _servingLabel = widget.servingLabel;
 
-    _quantityG = widget.initialQuantityG > 0
-        ? widget.initialQuantityG
-        : (_supportsPortions ? _servingWeightG! : 100.0);
-
-    if (_supportsPortions &&
-        (widget.defaultToPortions ||
-            isSimpleServingMultiple(_quantityG, _servingWeightG!))) {
-      _isPortionsMode = true;
-      _portions = isSimpleServingMultiple(_quantityG, _servingWeightG!)
-          ? snapPortionValue(_quantityG, _servingWeightG!)
-          : 1.0;
-      _quantityG = double.parse(
-        (_portions * _servingWeightG!).toStringAsFixed(1),
-      );
-      _controller = TextEditingController(text: _formatInput(_portions));
-    } else {
+    if (widget.allowEmptyInitial && widget.initialQuantityG <= 0) {
+      _quantityG = 0.0;
       _isPortionsMode = false;
-      _portions = _supportsPortions ? _quantityG / _servingWeightG! : 1.0;
-      _controller = TextEditingController(text: _formatInput(_quantityG));
+      _portions = 0.0;
+      _controller = TextEditingController(text: '');
+    } else {
+      _quantityG = widget.initialQuantityG > 0
+          ? widget.initialQuantityG
+          : (_supportsPortions ? _servingWeightG! : 100.0);
+
+      if (_supportsPortions &&
+          (widget.defaultToPortions ||
+              isSimpleServingMultiple(_quantityG, _servingWeightG!))) {
+        _isPortionsMode = true;
+        _portions = isSimpleServingMultiple(_quantityG, _servingWeightG!)
+            ? snapPortionValue(_quantityG, _servingWeightG!)
+            : 1.0;
+        _quantityG = double.parse(
+          (_portions * _servingWeightG!).toStringAsFixed(1),
+        );
+        _controller = TextEditingController(text: _formatInput(_portions));
+      } else {
+        _isPortionsMode = false;
+        _portions = _supportsPortions ? _quantityG / _servingWeightG! : 1.0;
+        _controller = TextEditingController(text: _formatInput(_quantityG));
+      }
     }
 
     _focusNode.addListener(_selectAllOnFocus);
@@ -627,6 +636,9 @@ class _PortionAwareQuantitySectionState
       style: AppTheme.numericStyle(fontSize: 16, fontWeight: FontWeight.w700),
       decoration: InputDecoration(
         labelText: _isPortionsMode ? _portionInputLabel() : 'Quantité (g)',
+        hintText: (!_isPortionsMode && widget.allowEmptyInitial)
+            ? 'Optionnel'
+            : null,
         suffixText: _isPortionsMode ? _portionSuffixText() : 'g',
       ),
       onChanged: _onTextChanged,

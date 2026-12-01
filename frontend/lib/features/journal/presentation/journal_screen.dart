@@ -541,44 +541,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     WidgetRef ref,
     FoodLogItemModel item,
   ) async {
-    final isFreeEntry = item.foodId == null && item.recipeId == null;
-    final canCustomizeFood = item.foodId != null;
-    final isRecipe = item.recipeId != null;
-
-    var currentQtyG = item.quantityG;
-    double? currentServingG =
-        isRecipe ? item.recipeServingWeightG : item.servingSizeG;
-    String? currentServingLabel = isRecipe ? null : item.servingLabel;
     var servingUpdated = false;
-    final nameCtrl = TextEditingController(text: item.displayName);
-
-    final scale100 =
-        (!isFreeEntry && item.quantityG > 0) ? 100.0 / item.quantityG : 1.0;
-    final initKcal = item.kcal * scale100;
-    final initP = item.proteinG * scale100;
-    final initF = item.fatG * scale100;
-    final initC = item.carbsG * scale100;
-
-    final kcalCtrl = TextEditingController(
-      text: initKcal.toStringAsFixed(initKcal % 1 == 0 ? 0 : 1),
-    );
-    final pCtrl = TextEditingController(
-      text: initP.toStringAsFixed(initP % 1 == 0 ? 0 : 1),
-    );
-    final fCtrl = TextEditingController(
-      text: initF.toStringAsFixed(initF % 1 == 0 ? 0 : 1),
-    );
-    final cCtrl = TextEditingController(
-      text: initC.toStringAsFixed(initC % 1 == 0 ? 0 : 1),
-    );
-
-    final parts = item.loggedTime.split(':');
-    var selectedTime = TimeOfDay(
-      hour: int.tryParse(parts[0]) ?? 12,
-      minute: int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0,
-    );
-    var isSaving = false;
-
     final updated = await showModalBottomSheet<bool>(
       context: context,
       useRootNavigator: true,
@@ -588,321 +551,10 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final curKcalBase =
-                double.tryParse(kcalCtrl.text.replaceAll(',', '.')) ?? initKcal;
-            final curPBase =
-                double.tryParse(pCtrl.text.replaceAll(',', '.')) ?? initP;
-            final curFBase =
-                double.tryParse(fCtrl.text.replaceAll(',', '.')) ?? initF;
-            final curCBase =
-                double.tryParse(cCtrl.text.replaceAll(',', '.')) ?? initC;
-
-            final previewFactor = isFreeEntry ? 1.0 : (currentQtyG / 100.0);
-
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                16,
-                20,
-                computeEdgeToEdgeBottomPadding(
-                  ctx,
-                  closedExtra: 18,
-                  minClosedPadding: 28,
-                  keyboardExtra: 14,
-                ),
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        FoodCategoryAvatar(
-                          name: item.displayName,
-                          source: item.source,
-                          category: item.category,
-                          size: 38,
-                          borderRadius: 10,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      item.displayName,
-                                      style: const TextStyle(
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  if (isRecipe) ...[
-                                    const SizedBox(width: 8),
-                                    const FoodSourceBadge(source: 'recipe'),
-                                  ],
-                                ],
-                              ),
-                              Builder(
-                                builder: (_) {
-                                  final editMeta = buildJournalFoodMetaSubtitle(
-                                    name: item.displayName,
-                                    brand: item.brand,
-                                    stores: item.stores,
-                                    source: item.source,
-                                    recipePortionHint:
-                                        item.recipeServingWeightG != null &&
-                                                item.recipeServingWeightG! > 0
-                                            ? '${formatFrNumber(snapPortionValue(currentQtyG, item.recipeServingWeightG!), decimals: 2)} ${formatPortionsWord(snapPortionValue(currentQtyG, item.recipeServingWeightG!))}'
-                                            : null,
-                                  );
-                                  if (editMeta == null) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return Padding(
-                                    padding: const EdgeInsets.only(top: 2),
-                                    child: Text(
-                                      editMeta,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: Color(0xFF94A3B8),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ColoredMacroInlineRow(
-                      prefix: 'Portion : ',
-                      kcal: curKcalBase * previewFactor,
-                      proteinG: curPBase * previewFactor,
-                      fatG: curFBase * previewFactor,
-                      carbsG: curCBase * previewFactor,
-                      fontSize: 13.5,
-                    ),
-                    const SizedBox(height: 14),
-                    PortionAwareQuantitySection(
-                      initialQuantityG: item.quantityG,
-                      servingWeightG: currentServingG,
-                      servingLabel: currentServingLabel,
-                      totalWeightG: item.recipeTotalWeightG,
-                      servingsCount: item.recipeServings,
-                      isRecipe: isRecipe,
-                      autofocus: false,
-                      onSaveServing:
-                          (!isRecipe && !isFreeEntry && item.foodId != null)
-                              ? (sizeG, label) async {
-                                  final updatedFood = await ref
-                                      .read(foodRepositoryProvider)
-                                      .updateFoodServing(
-                                        foodId: item.foodId!,
-                                        servingSizeG: sizeG,
-                                        servingLabel: label,
-                                      );
-                                  setModalState(() {
-                                    currentServingG = updatedFood.servingSizeG;
-                                    currentServingLabel =
-                                        updatedFood.servingLabel;
-                                  });
-                                  servingUpdated = true;
-                                  return true;
-                                }
-                              : null,
-                      onQuantityChanged: (g) =>
-                          setModalState(() => currentQtyG = g),
-                      trailingBesideInput: InkWell(
-                        onTap: () async {
-                          final picked = await showTimePicker(
-                            context: ctx,
-                            useRootNavigator: true,
-                            initialTime: selectedTime,
-                          );
-                          if (picked != null) {
-                            setModalState(() => selectedTime = picked);
-                          }
-                        },
-                        borderRadius: BorderRadius.circular(12),
-                        child: InputDecorator(
-                          decoration: const InputDecoration(
-                            labelText: 'Heure',
-                            prefixIcon: Icon(LucideIcons.clock, size: 16),
-                          ),
-                          child: Text(
-                            '${selectedTime.hour.toString().padLeft(2, '0')}:${selectedTime.minute.toString().padLeft(2, '0')}',
-                            style: AppTheme.numericStyle(fontSize: 15),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (canCustomizeFood || isFreeEntry) ...[
-                      const SizedBox(height: 16),
-                      Text(
-                        isFreeEntry
-                            ? 'Valeurs de l’entrée'
-                            : 'Valeurs nutritionnelles (pour 100 g)',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: nameCtrl,
-                        decoration: const InputDecoration(labelText: 'Nom'),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: kcalCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                labelText: 'Kcal',
-                              ),
-                              onChanged: (_) => setModalState(() {}),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: pCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                labelText: 'Prot (g)',
-                              ),
-                              onChanged: (_) => setModalState(() {}),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: fCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                labelText: 'Lip (g)',
-                              ),
-                              onChanged: (_) => setModalState(() {}),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: cCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                labelText: 'Glu (g)',
-                              ),
-                              onChanged: (_) => setModalState(() {}),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 18),
-                    ElevatedButton(
-                      onPressed: isSaving || currentQtyG <= 0
-                          ? null
-                          : () async {
-                              final newQty = currentQtyG;
-                              if (newQty <= 0) return;
-                              setModalState(() => isSaving = true);
-
-                              final journalRepo =
-                                  ref.read(journalRepositoryProvider);
-                              if (isFreeEntry) {
-                                await journalRepo.updateLog(
-                                  logId: item.id,
-                                  customName: nameCtrl.text.trim(),
-                                  quantityG: newQty,
-                                  loggedTime: selectedTime,
-                                  kcal: curKcalBase,
-                                  proteinG: curPBase,
-                                  fatG: curFBase,
-                                  carbsG: curCBase,
-                                );
-                              } else if (canCustomizeFood) {
-                                final macrosChanged =
-                                    nameCtrl.text.trim() != item.displayName ||
-                                        (curKcalBase - initKcal).abs() > 0.05 ||
-                                        (curPBase - initP).abs() > 0.05 ||
-                                        (curFBase - initF).abs() > 0.05 ||
-                                        (curCBase - initC).abs() > 0.05;
-                                if (macrosChanged) {
-                                  final customized = await ref
-                                      .read(foodRepositoryProvider)
-                                      .customizeFood(
-                                        foodId: item.foodId!,
-                                        name: nameCtrl.text.trim(),
-                                        kcalPer100g: curKcalBase,
-                                        proteinPer100g: curPBase,
-                                        fatPer100g: curFBase,
-                                        carbsPer100g: curCBase,
-                                      );
-                                  await journalRepo.updateLog(
-                                    logId: item.id,
-                                    foodId: customized.id,
-                                    quantityG: newQty,
-                                    loggedTime: selectedTime,
-                                  );
-                                } else {
-                                  await journalRepo.updateLog(
-                                    logId: item.id,
-                                    quantityG: newQty,
-                                    loggedTime: selectedTime,
-                                  );
-                                }
-                              } else {
-                                await journalRepo.updateLog(
-                                  logId: item.id,
-                                  quantityG: newQty,
-                                  loggedTime: selectedTime,
-                                );
-                              }
-
-                              if (ctx.mounted) Navigator.of(ctx).pop(true);
-                            },
-                      child: isSaving
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppColors.background,
-                              ),
-                            )
-                          : const Text('Mettre à jour'),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+      builder: (_) => JournalEditLogSheet(
+        item: item,
+        onServingUpdated: () => servingUpdated = true,
+      ),
     );
 
     if (updated == true || servingUpdated) {
@@ -2043,9 +1695,14 @@ class JournalHourlyTimelineList extends StatelessWidget {
                           source: item.source,
                           recipePortionHint: recipePortionHint,
                         );
-                        final quantityText = item.recipeServingWeightG != null
-                            ? '· ${formatRecipeUnitSubtitle(item.quantityG, item.recipeServingWeightG)}'
-                            : '· ${formatFoodQuantityDisplay(item.quantityG, item.servingSizeG, item.servingLabel, compact: true)}';
+                        final isFreeNoWeight = item.foodId == null &&
+                            item.recipeId == null &&
+                            item.quantityG <= 0;
+                        final quantityText = isFreeNoWeight
+                            ? ''
+                            : (item.recipeServingWeightG != null
+                                ? '· ${formatRecipeUnitSubtitle(item.quantityG, item.recipeServingWeightG)}'
+                                : '· ${formatFoodQuantityDisplay(item.quantityG, item.servingSizeG, item.servingLabel, compact: true)}');
 
                         return Padding(
                           padding: const EdgeInsets.only(
@@ -2881,6 +2538,507 @@ class _MultiDatePickerDialogState extends State<_MultiDatePickerDialog> {
           child: Text('Copier vers ${_selectedDates.length} jour(s)'),
         ),
       ],
+    );
+  }
+}
+
+class JournalEditLogSheet extends ConsumerStatefulWidget {
+  const JournalEditLogSheet({
+    super.key,
+    required this.item,
+    this.onServingUpdated,
+  });
+
+  final FoodLogItemModel item;
+  final VoidCallback? onServingUpdated;
+
+  @override
+  ConsumerState<JournalEditLogSheet> createState() =>
+      _JournalEditLogSheetState();
+}
+
+class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
+  late final bool _isFreeEntry;
+  late final bool _canCustomizeFood;
+  late final bool _isRecipe;
+
+  // Initial immutable-reference baseline for free entries (re-anchored only on manual macro edits)
+  late final double _baseQtyG;
+  late double _baseKcal;
+  late double _baseProtein;
+  late double _baseFat;
+  late double _baseCarbs;
+
+  // Initial per-100g values for normal foods / recipes
+  late final double _initKcalPer100;
+  late final double _initPPer100;
+  late final double _initFPer100;
+  late final double _initCPer100;
+
+  late double _currentQtyG;
+  double? _currentServingG;
+  String? _currentServingLabel;
+  late TimeOfDay _selectedTime;
+  bool _isSaving = false;
+  bool _isProgrammaticUpdate = false;
+
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _kcalCtrl;
+  late final TextEditingController _pCtrl;
+  late final TextEditingController _fCtrl;
+  late final TextEditingController _cCtrl;
+
+  String _formatMacroField(double value) {
+    final rounded = (value * 10.0).round() / 10.0;
+    if ((rounded - rounded.round()).abs() < 1e-6) {
+      return rounded.round().toString();
+    }
+    return rounded.toStringAsFixed(1);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final item = widget.item;
+    _isFreeEntry = item.foodId == null && item.recipeId == null;
+    _canCustomizeFood = item.foodId != null;
+    _isRecipe = item.recipeId != null;
+
+    _baseQtyG = item.quantityG > 0 ? item.quantityG : 0.0;
+    _currentQtyG = _baseQtyG;
+    _currentServingG =
+        _isRecipe ? item.recipeServingWeightG : item.servingSizeG;
+    _currentServingLabel = _isRecipe ? null : item.servingLabel;
+
+    _baseKcal = item.kcal;
+    _baseProtein = item.proteinG;
+    _baseFat = item.fatG;
+    _baseCarbs = item.carbsG;
+
+    final scale100 =
+        (!_isFreeEntry && item.quantityG > 0) ? 100.0 / item.quantityG : 1.0;
+    _initKcalPer100 = item.kcal * scale100;
+    _initPPer100 = item.proteinG * scale100;
+    _initFPer100 = item.fatG * scale100;
+    _initCPer100 = item.carbsG * scale100;
+
+    _nameCtrl = TextEditingController(text: item.displayName);
+    _kcalCtrl = TextEditingController(
+      text: _formatMacroField(_isFreeEntry ? _baseKcal : _initKcalPer100),
+    );
+    _pCtrl = TextEditingController(
+      text: _formatMacroField(_isFreeEntry ? _baseProtein : _initPPer100),
+    );
+    _fCtrl = TextEditingController(
+      text: _formatMacroField(_isFreeEntry ? _baseFat : _initFPer100),
+    );
+    _cCtrl = TextEditingController(
+      text: _formatMacroField(_isFreeEntry ? _baseCarbs : _initCPer100),
+    );
+
+    final parts = item.loggedTime.split(':');
+    _selectedTime = TimeOfDay(
+      hour: int.tryParse(parts[0]) ?? 12,
+      minute: int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0,
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _kcalCtrl.dispose();
+    _pCtrl.dispose();
+    _fCtrl.dispose();
+    _cCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onQuantityChanged(double newQtyG) {
+    _currentQtyG = newQtyG;
+
+    if (_isFreeEntry && _baseQtyG > 0 && newQtyG > 0) {
+      final ratio = newQtyG / _baseQtyG;
+      _isProgrammaticUpdate = true;
+      _kcalCtrl.text = _formatMacroField(_baseKcal * ratio);
+      _pCtrl.text = _formatMacroField(_baseProtein * ratio);
+      _fCtrl.text = _formatMacroField(_baseFat * ratio);
+      _cCtrl.text = _formatMacroField(_baseCarbs * ratio);
+      _isProgrammaticUpdate = false;
+    }
+    // Guard rail: if newQtyG <= 0 (temporarily cleared) or _baseQtyG <= 0 (no initial weight),
+    // never overwrite _base* or zero out macro fields.
+    setState(() {});
+  }
+
+  void _onMacroFieldChanged(String field, String raw) {
+    if (_isProgrammaticUpdate) return;
+    if (_isFreeEntry) {
+      final parsed = double.tryParse(raw.replaceAll(',', '.').trim());
+      if (parsed != null && parsed >= 0) {
+        final effectiveRatio =
+            (_baseQtyG > 0 && _currentQtyG > 0) ? (_currentQtyG / _baseQtyG) : 1.0;
+        final reanchored = parsed / effectiveRatio;
+        switch (field) {
+          case 'kcal':
+            _baseKcal = reanchored;
+            break;
+          case 'protein':
+            _baseProtein = reanchored;
+            break;
+          case 'fat':
+            _baseFat = reanchored;
+            break;
+          case 'carbs':
+            _baseCarbs = reanchored;
+            break;
+        }
+      }
+    }
+    setState(() {});
+  }
+
+  double _parseField(TextEditingController ctrl, double fallback) {
+    return double.tryParse(ctrl.text.replaceAll(',', '.').trim()) ?? fallback;
+  }
+
+  Future<void> _submit() async {
+    final item = widget.item;
+    final canSaveFree = _isFreeEntry && (_baseQtyG <= 0 || _currentQtyG > 0);
+    if (_isSaving || (!_isFreeEntry && _currentQtyG <= 0) || (_isFreeEntry && !canSaveFree)) {
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      final journalRepo = ref.read(journalRepositoryProvider);
+      if (_isFreeEntry) {
+        final fallbackRatio =
+            (_baseQtyG > 0 && _currentQtyG > 0) ? (_currentQtyG / _baseQtyG) : 1.0;
+        final finalKcal = _parseField(_kcalCtrl, _baseKcal * fallbackRatio);
+        final finalP = _parseField(_pCtrl, _baseProtein * fallbackRatio);
+        final finalF = _parseField(_fCtrl, _baseFat * fallbackRatio);
+        final finalC = _parseField(_cCtrl, _baseCarbs * fallbackRatio);
+
+        await journalRepo.updateLog(
+          logId: item.id,
+          customName: _nameCtrl.text.trim(),
+          quantityG: _currentQtyG > 0 ? _currentQtyG : null,
+          loggedTime: _selectedTime,
+          kcal: finalKcal,
+          proteinG: finalP,
+          fatG: finalF,
+          carbsG: finalC,
+        );
+      } else if (_canCustomizeFood) {
+        final curKcalBase = _parseField(_kcalCtrl, _initKcalPer100);
+        final curPBase = _parseField(_pCtrl, _initPPer100);
+        final curFBase = _parseField(_fCtrl, _initFPer100);
+        final curCBase = _parseField(_cCtrl, _initCPer100);
+
+        final macrosChanged = _nameCtrl.text.trim() != item.displayName ||
+            (curKcalBase - _initKcalPer100).abs() > 0.05 ||
+            (curPBase - _initPPer100).abs() > 0.05 ||
+            (curFBase - _initFPer100).abs() > 0.05 ||
+            (curCBase - _initCPer100).abs() > 0.05;
+        if (macrosChanged) {
+          final customized = await ref
+              .read(foodRepositoryProvider)
+              .customizeFood(
+                foodId: item.foodId!,
+                name: _nameCtrl.text.trim(),
+                kcalPer100g: curKcalBase,
+                proteinPer100g: curPBase,
+                fatPer100g: curFBase,
+                carbsPer100g: curCBase,
+              );
+          await journalRepo.updateLog(
+            logId: item.id,
+            foodId: customized.id,
+            quantityG: _currentQtyG,
+            loggedTime: _selectedTime,
+          );
+        } else {
+          await journalRepo.updateLog(
+            logId: item.id,
+            quantityG: _currentQtyG,
+            loggedTime: _selectedTime,
+          );
+        }
+      } else {
+        await journalRepo.updateLog(
+          logId: item.id,
+          quantityG: _currentQtyG,
+          loggedTime: _selectedTime,
+        );
+      }
+
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de mettre à jour : $e'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final freeFallbackRatio =
+        (_baseQtyG > 0 && _currentQtyG > 0) ? (_currentQtyG / _baseQtyG) : 1.0;
+
+    final curKcalBase = _parseField(
+      _kcalCtrl,
+      _isFreeEntry ? _baseKcal * freeFallbackRatio : _initKcalPer100,
+    );
+    final curPBase = _parseField(
+      _pCtrl,
+      _isFreeEntry ? _baseProtein * freeFallbackRatio : _initPPer100,
+    );
+    final curFBase = _parseField(
+      _fCtrl,
+      _isFreeEntry ? _baseFat * freeFallbackRatio : _initFPer100,
+    );
+    final curCBase = _parseField(
+      _cCtrl,
+      _isFreeEntry ? _baseCarbs * freeFallbackRatio : _initCPer100,
+    );
+
+    final previewFactor = _isFreeEntry ? 1.0 : (_currentQtyG / 100.0);
+    final canSubmit = !_isSaving &&
+        (_isFreeEntry ? (_baseQtyG <= 0 || _currentQtyG > 0) : _currentQtyG > 0);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        16,
+        20,
+        computeEdgeToEdgeBottomPadding(
+          context,
+          closedExtra: 18,
+          minClosedPadding: 28,
+          keyboardExtra: 14,
+        ),
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                FoodCategoryAvatar(
+                  name: item.displayName,
+                  source: item.source,
+                  category: item.category,
+                  size: 38,
+                  borderRadius: 10,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.displayName,
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (_isRecipe) ...[
+                            const SizedBox(width: 8),
+                            const FoodSourceBadge(source: 'recipe'),
+                          ],
+                        ],
+                      ),
+                      Builder(
+                        builder: (_) {
+                          final editMeta = buildJournalFoodMetaSubtitle(
+                            name: item.displayName,
+                            brand: item.brand,
+                            stores: item.stores,
+                            source: item.source,
+                            recipePortionHint:
+                                item.recipeServingWeightG != null &&
+                                        item.recipeServingWeightG! > 0
+                                    ? '${formatFrNumber(snapPortionValue(_currentQtyG, item.recipeServingWeightG!), decimals: 2)} ${formatPortionsWord(snapPortionValue(_currentQtyG, item.recipeServingWeightG!))}'
+                                    : null,
+                          );
+                          if (editMeta == null) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              editMeta,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF94A3B8),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ColoredMacroInlineRow(
+              prefix: 'Portion : ',
+              kcal: curKcalBase * previewFactor,
+              proteinG: curPBase * previewFactor,
+              fatG: curFBase * previewFactor,
+              carbsG: curCBase * previewFactor,
+              fontSize: 13.5,
+            ),
+            const SizedBox(height: 14),
+            PortionAwareQuantitySection(
+              initialQuantityG: item.quantityG,
+              servingWeightG: _currentServingG,
+              servingLabel: _currentServingLabel,
+              totalWeightG: item.recipeTotalWeightG,
+              servingsCount: item.recipeServings,
+              isRecipe: _isRecipe,
+              allowEmptyInitial: _isFreeEntry,
+              autofocus: false,
+              onSaveServing:
+                  (!_isRecipe && !_isFreeEntry && item.foodId != null)
+                      ? (sizeG, label) async {
+                          final updatedFood = await ref
+                              .read(foodRepositoryProvider)
+                              .updateFoodServing(
+                                foodId: item.foodId!,
+                                servingSizeG: sizeG,
+                                servingLabel: label,
+                              );
+                          if (!mounted) return true;
+                          setState(() {
+                            _currentServingG = updatedFood.servingSizeG;
+                            _currentServingLabel = updatedFood.servingLabel;
+                          });
+                          widget.onServingUpdated?.call();
+                          return true;
+                        }
+                      : null,
+              onQuantityChanged: _onQuantityChanged,
+              trailingBesideInput: InkWell(
+                onTap: () async {
+                  final picked = await showTimePicker(
+                    context: context,
+                    useRootNavigator: true,
+                    initialTime: _selectedTime,
+                  );
+                  if (picked != null && mounted) {
+                    setState(() => _selectedTime = picked);
+                  }
+                },
+                borderRadius: BorderRadius.circular(12),
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'Heure',
+                    prefixIcon: Icon(LucideIcons.clock, size: 16),
+                  ),
+                  child: Text(
+                    '${_selectedTime.hour.toString().padLeft(2, '0')}:${_selectedTime.minute.toString().padLeft(2, '0')}',
+                    style: AppTheme.numericStyle(fontSize: 15),
+                  ),
+                ),
+              ),
+            ),
+            if (_canCustomizeFood || _isFreeEntry) ...[
+              const SizedBox(height: 16),
+              Text(
+                _isFreeEntry
+                    ? (_baseQtyG > 0
+                        ? 'Valeurs de l’entrée (ajustées au poids)'
+                        : 'Valeurs de l’entrée')
+                    : 'Valeurs nutritionnelles (pour 100 g)',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(labelText: 'Nom'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _kcalCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Kcal'),
+                      onChanged: (v) => _onMacroFieldChanged('kcal', v),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _pCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Prot (g)'),
+                      onChanged: (v) => _onMacroFieldChanged('protein', v),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _fCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Lip (g)'),
+                      onChanged: (v) => _onMacroFieldChanged('fat', v),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _cCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Glu (g)'),
+                      onChanged: (v) => _onMacroFieldChanged('carbs', v),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 18),
+            ElevatedButton(
+              onPressed: canSubmit ? _submit : null,
+              child: _isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.background,
+                      ),
+                    )
+                  : const Text('Mettre à jour'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -105,6 +105,35 @@ class BasketItem {
 
   BasketItem withQuantity(double newQtyG) {
     if (isQuickAdd) {
+      if (quantityG > 0 && newQtyG > 0) {
+        final factor = newQtyG / 100.0;
+        return BasketItem(
+          localId: localId,
+          itemType: itemType,
+          source: source,
+          category: category,
+          foodId: foodId,
+          recipeId: recipeId,
+          customName: customName,
+          name: name,
+          brand: brand,
+          quantityG: newQtyG,
+          kcalPer100g: kcalPer100g,
+          proteinPer100g: proteinPer100g,
+          fatPer100g: fatPer100g,
+          carbsPer100g: carbsPer100g,
+          kcal: double.parse((kcalPer100g * factor).toStringAsFixed(1)),
+          proteinG: double.parse((proteinPer100g * factor).toStringAsFixed(1)),
+          fatG: double.parse((fatPer100g * factor).toStringAsFixed(1)),
+          carbsG: double.parse((carbsPer100g * factor).toStringAsFixed(1)),
+          servingSizeG: servingSizeG,
+          servingLabel: servingLabel,
+          recipeServings: recipeServings,
+          recipeTotalWeightG: recipeTotalWeightG,
+          recipeServingWeightG: recipeServingWeightG,
+        );
+      }
+      final newScale100 = newQtyG > 0 ? 100.0 / newQtyG : 1.0;
       return BasketItem(
         localId: localId,
         itemType: itemType,
@@ -116,10 +145,10 @@ class BasketItem {
         name: name,
         brand: brand,
         quantityG: newQtyG,
-        kcalPer100g: kcalPer100g,
-        proteinPer100g: proteinPer100g,
-        fatPer100g: fatPer100g,
-        carbsPer100g: carbsPer100g,
+        kcalPer100g: kcal * newScale100,
+        proteinPer100g: proteinG * newScale100,
+        fatPer100g: fatG * newScale100,
+        carbsPer100g: carbsG * newScale100,
         kcal: kcal,
         proteinG: proteinG,
         fatG: fatG,
@@ -174,7 +203,7 @@ class BasketItem {
     }
     return {
       'custom_name': customName ?? name,
-      'quantity_g': quantityG,
+      if (quantityG > 0) 'quantity_g': quantityG,
       'kcal': kcal,
       'protein_g': proteinG,
       'fat_g': fatG,
@@ -378,9 +407,10 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
     required double proteinG,
     required double fatG,
     required double carbsG,
-    double quantityG = 1.0,
+    double quantityG = 0.0,
   }) {
-    final safeQty = quantityG > 0 ? quantityG : 1.0;
+    final safeQty = quantityG > 0 ? quantityG : 0.0;
+    final per100Factor = safeQty > 0 ? 100.0 / safeQty : 1.0;
     addItem(
       BasketItem(
         localId: _nextId(),
@@ -389,10 +419,10 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
         customName: name.trim(),
         name: name.trim(),
         quantityG: safeQty,
-        kcalPer100g: kcal,
-        proteinPer100g: proteinG,
-        fatPer100g: fatG,
-        carbsPer100g: carbsG,
+        kcalPer100g: kcal * per100Factor,
+        proteinPer100g: proteinG * per100Factor,
+        fatPer100g: fatG * per100Factor,
+        carbsPer100g: carbsG * per100Factor,
         kcal: kcal,
         proteinG: proteinG,
         fatG: fatG,

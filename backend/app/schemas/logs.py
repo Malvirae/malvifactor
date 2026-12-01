@@ -21,7 +21,7 @@ class FoodLogCreate(BaseModel):
     food_id: UUID | None = None
     recipe_id: UUID | None = None
     custom_name: str | None = Field(default=None, min_length=1, max_length=255)
-    quantity_g: float | None = Field(default=None, gt=0.0)
+    quantity_g: float | None = Field(default=None, ge=0.0)
     kcal: float | None = Field(default=None, ge=0.0)
     protein_g: float | None = Field(default=None, ge=0.0)
     fat_g: float | None = Field(default=None, ge=0.0)
@@ -33,9 +33,9 @@ class FoodLogCreate(BaseModel):
             raise ValueError("Provide either food_id or recipe_id, not both")
 
         if self.food_id is not None or self.recipe_id is not None:
-            if self.quantity_g is None:
+            if self.quantity_g is None or self.quantity_g <= 0.0:
                 raise ValueError(
-                    "quantity_g is required when logging a food or recipe"
+                    "quantity_g (> 0) is required when logging a food or recipe"
                 )
         else:
             if (
@@ -159,7 +159,7 @@ class BatchLogItemInput(BaseModel):
     food_id: UUID | None = None
     recipe_id: UUID | None = None
     custom_name: str | None = Field(default=None, min_length=1, max_length=255)
-    quantity_g: float | None = Field(default=None, gt=0.0)
+    quantity_g: float | None = Field(default=None, ge=0.0)
     kcal: float | None = Field(default=None, ge=0.0)
     protein_g: float | None = Field(default=None, ge=0.0)
     fat_g: float | None = Field(default=None, ge=0.0)
@@ -171,9 +171,9 @@ class BatchLogItemInput(BaseModel):
             raise ValueError("Provide either food_id or recipe_id, not both")
 
         if self.food_id is not None or self.recipe_id is not None:
-            if self.quantity_g is None:
+            if self.quantity_g is None or self.quantity_g <= 0.0:
                 raise ValueError(
-                    "quantity_g is required when logging a food or recipe"
+                    "quantity_g (> 0) is required when logging a food or recipe"
                 )
         else:
             if (
