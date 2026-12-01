@@ -111,7 +111,9 @@ class AnalyticsPoint(BaseModel):
     intake_kcal: float
     target_kcal: float | None
     weight_kg: float | None
+    scale_weight_kg: float | None = None
     trend_weight_kg: float | None
+    daily_slope_kg: float | None = None
     estimated_tdee_kcal: float
 
 
@@ -125,3 +127,5 @@ class AnalyticsResponse(BaseModel):
     valid_nutrition_days_21d: int
     window_days: int
     weights_in_window_count: int
+    weight_trend_mode: Literal["v1", "v2"] = "v2"
+    weight_trend_use_goal: bool = False

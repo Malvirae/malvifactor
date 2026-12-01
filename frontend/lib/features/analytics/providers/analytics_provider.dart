@@ -16,6 +16,8 @@ class FullMetricContext {
     this.validNutritionDays21d,
     this.windowDays,
     this.weightsInWindowCount,
+    this.weightTrendMode = 'v2',
+    this.weightTrendUseGoal = false,
   });
 
   final List<AnalyticsPointModel> points;
@@ -28,6 +30,8 @@ class FullMetricContext {
   final int? validNutritionDays21d;
   final int? windowDays;
   final int? weightsInWindowCount;
+  final String weightTrendMode;
+  final bool weightTrendUseGoal;
 }
 
 DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -89,6 +93,8 @@ final fullMetricContextProvider = FutureProvider<FullMetricContext>((ref) async 
     windowDays: bundle.windowDays ?? preview.windowDays,
     weightsInWindowCount:
         bundle.weightsInWindowCount ?? preview.weightsInWindowCount,
+    weightTrendMode: bundle.weightTrendMode,
+    weightTrendUseGoal: bundle.weightTrendUseGoal,
   );
 });
 

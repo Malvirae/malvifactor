@@ -32,6 +32,8 @@ class UserProfileModel {
     this.householdName,
     this.aiEnabled = true,
     this.maintenanceBanner = '',
+    this.weightTrendMode = 'v2',
+    this.weightTrendUseGoal = false,
     required this.updatedAt,
   });
 
@@ -60,9 +62,12 @@ class UserProfileModel {
   final String? householdName;
   final bool aiEnabled;
   final String maintenanceBanner;
+  final String weightTrendMode;
+  final bool weightTrendUseGoal;
   final DateTime updatedAt;
 
   factory UserProfileModel.fromJson(Map<String, dynamic> json) {
+    final rawMode = (json['weight_trend_mode'] as String? ?? 'v2').trim().toLowerCase();
     return UserProfileModel(
       userId: json['user_id'] as String,
       sex: json['sex'] as String,
@@ -92,6 +97,8 @@ class UserProfileModel {
       householdName: json['household_name'] as String?,
       aiEnabled: (json['ai_enabled'] as bool?) ?? true,
       maintenanceBanner: (json['maintenance_banner'] as String? ?? '').trim(),
+      weightTrendMode: rawMode == 'v1' ? 'v1' : 'v2',
+      weightTrendUseGoal: (json['weight_trend_use_goal'] as bool?) ?? false,
       updatedAt: DateTime.parse(json['updated_at'] as String),
     );
   }
@@ -125,6 +132,8 @@ class UserProfileModel {
       'household_name': householdName,
       'ai_enabled': aiEnabled,
       'maintenance_banner': maintenanceBanner,
+      'weight_trend_mode': weightTrendMode,
+      'weight_trend_use_goal': weightTrendUseGoal,
       'updated_at': updatedAt.toIso8601String(),
     };
   }
@@ -234,6 +243,23 @@ class ProfileRepository {
     final res = await _dio.put<Map<String, dynamic>>(
       '/api/v1/profile',
       data: payload,
+    );
+    final profile = UserProfileModel.fromJson(res.data!);
+    await SessionCache.saveProfileJson(profile.toJson());
+    return profile;
+  }
+
+  Future<UserProfileModel> updateWeightTrendSettings({
+    required String mode,
+    required bool useGoal,
+  }) async {
+    final normalizedMode = mode.trim().toLowerCase() == 'v1' ? 'v1' : 'v2';
+    final res = await _dio.put<Map<String, dynamic>>(
+      '/api/v1/profile',
+      data: <String, dynamic>{
+        'weight_trend_mode': normalizedMode,
+        'weight_trend_use_goal': useGoal,
+      },
     );
     final profile = UserProfileModel.fromJson(res.data!);
     await SessionCache.saveProfileJson(profile.toJson());

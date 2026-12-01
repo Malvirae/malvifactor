@@ -401,6 +401,7 @@ def simulate_daily_tdee_series_pure(
     ref_date: date,
     start_date: date | None = None,
     window_days: int = DEFAULT_WINDOW_DAYS,
+    scale_weight_dates: Sequence[date] | None = None,
 ) -> DailyTdeeSeriesResult:
     """Pure causal simulation of daily adaptive TDEE up to ref_date (inclusive).
 
@@ -429,6 +430,11 @@ def simulate_daily_tdee_series_pure(
 
     weight_dates = sorted(d for d in weight_by_date.keys() if d <= ref_date)
     weight_trends = [float(weight_by_date[d]) for d in weight_dates]
+    real_scale_dates = (
+        sorted(d for d in scale_weight_dates if d <= ref_date)
+        if scale_weight_dates is not None
+        else weight_dates
+    )
 
     # Exact weight trend deltas for [3, 7, 14, 30, 90] anchored on latest_w_date.
     weight_trend_deltas: dict[str, float | None] = {str(h): None for h in HORIZON_DAYS}
@@ -443,8 +449,8 @@ def simulate_daily_tdee_series_pure(
                 weight_trend_deltas[str(h)] = round(latest_val - past_val, 2)
 
     latest_window_start = ref_date - timedelta(days=window_days)
-    w_lo_latest = bisect_left(weight_dates, latest_window_start)
-    w_hi_latest = bisect_right(weight_dates, ref_date)
+    w_lo_latest = bisect_left(real_scale_dates, latest_window_start)
+    w_hi_latest = bisect_right(real_scale_dates, ref_date)
     weights_in_window_count = max(0, w_hi_latest - w_lo_latest)
 
     daily_tdee: dict[date, float] = {}
@@ -518,16 +524,18 @@ def simulate_daily_tdee_series_pure(
                 valid_sum += k
         n_days = len(valid_dates_win)
 
-        if n_days >= MIN_NUTRITION_DAYS_FOR_ADAPTATION and len(weight_dates) >= 2:
+        if n_days >= MIN_NUTRITION_DAYS_FOR_ADAPTATION and len(real_scale_dates) >= 2:
             weight_cutoff = eval_day
             w_hi = bisect_right(weight_dates, weight_cutoff)
-            w_ext_lo = bisect_left(weight_dates, w_start - timedelta(days=7))
-            w_in_win_lo = bisect_left(weight_dates, w_start)
+            sw_hi = bisect_right(real_scale_dates, weight_cutoff)
+            sw_ext_lo = bisect_left(real_scale_dates, w_start - timedelta(days=7))
+            sw_in_win_lo = bisect_left(real_scale_dates, w_start)
 
             has_weight_coverage = (
                 w_hi >= 2
-                and (w_hi - w_ext_lo) >= 2
-                and (w_hi - w_in_win_lo) >= 1
+                and sw_hi >= 2
+                and (sw_hi - sw_ext_lo) >= 2
+                and (sw_hi - sw_in_win_lo) >= 1
             )
             if has_weight_coverage:
                 causal_w_dates = weight_dates[:w_hi]

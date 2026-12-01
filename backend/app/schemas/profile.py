@@ -22,6 +22,7 @@ NeatLevel = Literal[
 ]
 
 WorkoutType = Literal["strength", "cardio", "mixed"]
+WeightTrendMode = Literal["v1", "v2"]
 
 
 class ProfileResponse(BaseModel):
@@ -54,6 +55,8 @@ class ProfileResponse(BaseModel):
     household_name: str | None = None
     ai_enabled: bool = True
     maintenance_banner: str = ""
+    weight_trend_mode: WeightTrendMode = "v2"
+    weight_trend_use_goal: bool = False
     updated_at: datetime
 
 
@@ -90,3 +93,6 @@ class ProfileUpdate(BaseModel):
     current_protein_g: float | None = Field(default=None, ge=0.0, lt=1000.0)
     current_fat_g: float | None = Field(default=None, ge=0.0, lt=1000.0)
     current_carbs_g: float | None = Field(default=None, ge=0.0, lt=1500.0)
+
+    weight_trend_mode: WeightTrendMode | None = None
+    weight_trend_use_goal: bool | None = None

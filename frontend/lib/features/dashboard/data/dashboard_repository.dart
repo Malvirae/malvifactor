@@ -446,24 +446,33 @@ class AnalyticsPointModel {
     required this.intakeKcal,
     this.targetKcal,
     this.weightKg,
+    double? scaleWeightKg,
     this.trendWeightKg,
+    this.dailySlopeKg,
     required this.estimatedTdeeKcal,
-  });
+  }) : scaleWeightKg = scaleWeightKg ?? weightKg;
 
   final DateTime date;
   final double intakeKcal;
   final double? targetKcal;
   final double? weightKg;
+  final double? scaleWeightKg;
   final double? trendWeightKg;
+  final double? dailySlopeKg;
   final double estimatedTdeeKcal;
 
   factory AnalyticsPointModel.fromJson(Map<String, dynamic> json) {
+    final scaleWeight =
+        (json['scale_weight_kg'] as num?)?.toDouble() ??
+            (json['weight_kg'] as num?)?.toDouble();
     return AnalyticsPointModel(
       date: DateTime.parse(json['date'] as String),
       intakeKcal: (json['intake_kcal'] as num).toDouble(),
       targetKcal: (json['target_kcal'] as num?)?.toDouble(),
-      weightKg: (json['weight_kg'] as num?)?.toDouble(),
+      weightKg: scaleWeight,
+      scaleWeightKg: scaleWeight,
       trendWeightKg: (json['trend_weight_kg'] as num?)?.toDouble(),
+      dailySlopeKg: (json['daily_slope_kg'] as num?)?.toDouble(),
       estimatedTdeeKcal: (json['estimated_tdee_kcal'] as num).toDouble(),
     );
   }
@@ -478,6 +487,8 @@ class AnalyticsBundleModel {
     this.validNutritionDays21d,
     this.windowDays,
     this.weightsInWindowCount,
+    this.weightTrendMode = 'v2',
+    this.weightTrendUseGoal = false,
   });
 
   final List<AnalyticsPointModel> points;
@@ -487,6 +498,8 @@ class AnalyticsBundleModel {
   final int? validNutritionDays21d;
   final int? windowDays;
   final int? weightsInWindowCount;
+  final String weightTrendMode;
+  final bool weightTrendUseGoal;
 
   static Map<int, double?> _parseDeltaMap(dynamic raw) {
     if (raw is! Map) return const {};
@@ -513,6 +526,8 @@ class AnalyticsBundleModel {
     }
     final map = raw as Map<String, dynamic>;
     final rawPoints = (map['points'] as List<dynamic>? ?? const []);
+    final rawMode =
+        (map['weight_trend_mode'] as String? ?? 'v2').trim().toLowerCase();
     return AnalyticsBundleModel(
       points: rawPoints
           .map((e) => AnalyticsPointModel.fromJson(e as Map<String, dynamic>))
@@ -524,6 +539,8 @@ class AnalyticsBundleModel {
           (map['valid_nutrition_days_21d'] as num?)?.toInt(),
       windowDays: (map['window_days'] as num?)?.toInt(),
       weightsInWindowCount: (map['weights_in_window_count'] as num?)?.toInt(),
+      weightTrendMode: rawMode == 'v1' ? 'v1' : 'v2',
+      weightTrendUseGoal: (map['weight_trend_use_goal'] as bool?) ?? false,
     );
   }
 }

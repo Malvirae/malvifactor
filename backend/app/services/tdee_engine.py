@@ -12,9 +12,16 @@ from app.models.user import (
     DietStyle,
     GoalType,
     ProteinPreference,
+    User,
     UserProfile,
 )
 from app.services.checkin_coach_service import build_weekly_coach_narrative
+from app.services.weight_trend_service import (
+    WeightTrendMode,
+    WeightTrendPoint,
+    compute_weight_trend,
+    normalize_weight_trend_mode,
+)
 from app.services.tdee_math import (
     CALIBRATED_NUTRITION_DAYS,
     DAILY_TDEE_ALPHA,
@@ -106,6 +113,7 @@ __all__ = [
     "compute_weekly_recap_pure",
     "get_target_history_rows",
     "get_targets_for_date",
+    "get_user_weight_trend_series",
     "interpolate_trend",
     "interpolate_trend_strict",
     "is_real_weekly_checkin_clause",
@@ -114,6 +122,7 @@ __all__ = [
     "refresh_profile_daily_tdee",
     "resolve_algorithm_status",
     "resolve_analytics_day_weight",
+    "resolve_goal_rate_kg_per_day",
     "safety_calorie_floor",
     "upsert_target_history",
 ]
@@ -317,13 +326,70 @@ class CheckinComputation:
     weekly_recap: WeeklyRecapResult | None = None
 
 
+def resolve_goal_rate_kg_per_day(profile: UserProfile | None) -> float:
+    """Resolve signed daily target rate (kg/day) for optional V2 goal-prior smoothing."""
+    if profile is None:
+        return 0.0
+    weekly_rate = normalize_target_rate(
+        profile.goal_type.value,
+        float(profile.target_rate_kg_per_week),
+    )
+    return weekly_rate / 7.0
+
+
+async def get_user_weight_trend_series(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    up_to_date: date | None = None,
+    profile: UserProfile | None = None,
+    user: User | None = None,
+) -> tuple[list[WeightTrendPoint], WeightTrendMode, bool]:
+    """Load user weigh-ins (bounded by up_to_date) and run V1/V2 weight trend smoothing."""
+    resolved_user = user
+    if resolved_user is None:
+        resolved_user = await db.get(User, user_id)
+
+    resolved_profile = profile
+    if resolved_profile is None:
+        resolved_profile = await db.get(UserProfile, user_id)
+
+    mode = normalize_weight_trend_mode(
+        resolved_user.weight_trend_mode if resolved_user is not None else "v2"
+    )
+    use_goal = bool(
+        resolved_user.weight_trend_use_goal if resolved_user is not None else False
+    )
+    goal_rate_per_day = resolve_goal_rate_kg_per_day(resolved_profile)
+
+    stmt = select(WeightLog).where(WeightLog.user_id == user_id)
+    if up_to_date is not None:
+        stmt = stmt.where(WeightLog.measured_at <= local_day_end(up_to_date))
+    stmt = stmt.order_by(WeightLog.measured_at.asc())
+    res = await db.execute(stmt)
+    logs = list(res.scalars().all())
+
+    if not logs:
+        return [], mode, use_goal
+
+    trend_points = compute_weight_trend(
+        [(row.measured_at, row.weight_kg) for row in logs],
+        mode=mode,
+        use_goal_prior=use_goal,
+        goal_rate_kg_per_day=goal_rate_per_day,
+    )
+    return trend_points, mode, use_goal
+
+
 async def recalculate_weight_trends(
     db: AsyncSession,
     user_id: UUID,
     *,
     commit: bool = True,
+    user: User | None = None,
+    profile: UserProfile | None = None,
 ) -> list[WeightLog]:
-    """Recompute daily-aggregated EWMA trend_weight_kg across all weight logs of a user."""
+    """Recompute V1/V2 trend_weight_kg across all weight logs of a user."""
     result = await db.execute(
         select(WeightLog)
         .where(WeightLog.user_id == user_id)
@@ -333,15 +399,31 @@ async def recalculate_weight_trends(
     if not logs:
         return []
 
-    daily_trends = compute_ewma_daily_trends(
-        [(row.measured_at, row.weight_kg) for row in logs]
+    resolved_user = user if user is not None else await db.get(User, user_id)
+    resolved_profile = (
+        profile if profile is not None else await db.get(UserProfile, user_id)
     )
+    mode = normalize_weight_trend_mode(
+        resolved_user.weight_trend_mode if resolved_user is not None else "v2"
+    )
+    use_goal = bool(
+        resolved_user.weight_trend_use_goal if resolved_user is not None else False
+    )
+    goal_rate_per_day = resolve_goal_rate_kg_per_day(resolved_profile)
+
+    trend_points = compute_weight_trend(
+        [(row.measured_at, row.weight_kg) for row in logs],
+        mode=mode,
+        use_goal_prior=use_goal,
+        goal_rate_kg_per_day=goal_rate_per_day,
+    )
+    trend_by_day = {pt.date: pt.trend_weight_kg for pt in trend_points}
 
     changed = False
     for row in logs:
         day = to_local_date(row.measured_at)
-        new_trend = daily_trends[day]
-        if row.trend_weight_kg != new_trend:
+        new_trend = trend_by_day.get(day)
+        if new_trend is not None and row.trend_weight_kg != new_trend:
             row.trend_weight_kg = new_trend
             changed = True
 
@@ -377,6 +459,8 @@ async def compute_daily_tdee_series(
     start_date: date | None = None,
     end_date: date | None = None,
     window_days: int = DEFAULT_WINDOW_DAYS,
+    user: User | None = None,
+    prefetched_trend_points: list[WeightTrendPoint] | None = None,
 ) -> DailyTdeeSeriesResult:
     """Compute a smooth day-by-day adaptive TDEE series over completed past days (< local_today)."""
     today = local_today()
@@ -410,20 +494,23 @@ async def compute_daily_tdee_series(
         if row.day_kcal is not None and float(row.day_kcal) > 0.0
     ]
 
-    ref_end_dt = local_day_end(ref_date)
-    weights_res = await db.execute(
-        select(WeightLog)
-        .where(
-            WeightLog.user_id == profile.user_id,
-            WeightLog.measured_at <= ref_end_dt,
+    if prefetched_trend_points is not None:
+        trend_points = [pt for pt in prefetched_trend_points if pt.date <= ref_date]
+    else:
+        trend_points, _, _ = await get_user_weight_trend_series(
+            db,
+            profile.user_id,
+            up_to_date=ref_date,
+            profile=profile,
+            user=user,
         )
-        .order_by(WeightLog.measured_at.asc())
-    )
-    weight_by_date: dict[date, float] = {}
-    for w in weights_res.scalars().all():
-        weight_by_date[to_local_date(w.measured_at)] = (
-            w.trend_weight_kg if w.trend_weight_kg is not None else w.weight_kg
-        )
+
+    weight_by_date: dict[date, float] = {
+        pt.date: pt.trend_weight_kg for pt in trend_points
+    }
+    scale_weight_dates: list[date] = [
+        pt.date for pt in trend_points if pt.scale_weight_kg is not None
+    ]
 
     return simulate_daily_tdee_series_pure(
         base_tdee=base_tdee,
@@ -432,6 +519,7 @@ async def compute_daily_tdee_series(
         ref_date=ref_date,
         start_date=start_date,
         window_days=window_days,
+        scale_weight_dates=scale_weight_dates,
     )
 
 
@@ -499,22 +587,15 @@ async def compute_weekly_recap(
         for row in history_rows
     ]
 
-    ref_end_dt = local_day_end(checkin_date)
-    weights_res = await db.execute(
-        select(WeightLog)
-        .where(
-            WeightLog.user_id == profile.user_id,
-            WeightLog.measured_at <= ref_end_dt,
-        )
-        .order_by(WeightLog.measured_at.asc())
+    trend_points, _, _ = await get_user_weight_trend_series(
+        db,
+        profile.user_id,
+        up_to_date=checkin_date,
+        profile=profile,
     )
-    weight_by_date: dict[date, float] = {}
-    for w in weights_res.scalars().all():
-        weight_by_date[to_local_date(w.measured_at)] = (
-            float(w.trend_weight_kg)
-            if w.trend_weight_kg is not None
-            else float(w.weight_kg)
-        )
+    weight_by_date: dict[date, float] = {
+        pt.date: pt.trend_weight_kg for pt in trend_points
+    }
 
     recap = compute_weekly_recap_pure(
         checkin_date=checkin_date,

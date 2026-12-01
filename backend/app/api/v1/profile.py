@@ -28,9 +28,11 @@ from app.services.tdee_engine import (
     calculate_macro_targets,
     compute_daily_tdee_series,
     normalize_target_rate,
+    recalculate_weight_trends,
     refresh_profile_daily_tdee,
     upsert_target_history,
 )
+from app.services.weight_trend_service import normalize_weight_trend_mode
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
@@ -153,6 +155,8 @@ def _serialize_profile(
             "household_name": user.household.name if user.household is not None else None,
             "ai_enabled": ai_enabled,
             "maintenance_banner": maintenance_banner,
+            "weight_trend_mode": normalize_weight_trend_mode(user.weight_trend_mode),
+            "weight_trend_use_goal": bool(user.weight_trend_use_goal),
         }
     )
 
@@ -188,10 +192,23 @@ async def update_profile(
     old_fat = profile.current_fat_g
     old_carbs = profile.current_carbs_g
     old_goal_type = profile.goal_type
+    old_target_rate = profile.target_rate_kg_per_week
     old_target_weight = profile.target_weight_kg
 
     if payload.display_name is not None and payload.display_name.strip():
         current_user.display_name = payload.display_name.strip()
+
+    weight_trend_pref_changed = False
+    if payload.weight_trend_mode is not None:
+        normalized_mode = normalize_weight_trend_mode(payload.weight_trend_mode)
+        if current_user.weight_trend_mode != normalized_mode:
+            current_user.weight_trend_mode = normalized_mode
+            weight_trend_pref_changed = True
+    if payload.weight_trend_use_goal is not None:
+        new_use_goal = bool(payload.weight_trend_use_goal)
+        if bool(current_user.weight_trend_use_goal) != new_use_goal:
+            current_user.weight_trend_use_goal = new_use_goal
+            weight_trend_pref_changed = True
 
     update_data = payload.model_dump(
         exclude_unset=True,
@@ -206,6 +223,8 @@ async def update_profile(
             "workouts_per_week",
             "workout_type",
             "manual_initial_tdee_kcal",
+            "weight_trend_mode",
+            "weight_trend_use_goal",
         },
     )
     for field, value in update_data.items():
@@ -216,6 +235,21 @@ async def update_profile(
         profile.goal_type.value,
         profile.target_rate_kg_per_week,
     )
+
+    if current_user.weight_trend_use_goal and (
+        profile.goal_type != old_goal_type
+        or profile.target_rate_kg_per_week != old_target_rate
+    ):
+        weight_trend_pref_changed = True
+
+    if weight_trend_pref_changed:
+        await recalculate_weight_trends(
+            db,
+            current_user.id,
+            commit=False,
+            user=current_user,
+            profile=profile,
+        )
 
     target_weight_changed = (
         "target_weight_kg" in update_data
@@ -326,6 +360,8 @@ async def update_profile(
         profile.current_protein_g = protein_g
         profile.current_fat_g = fat_g
         profile.current_carbs_g = carbs_g
+    elif weight_trend_pref_changed:
+        await refresh_profile_daily_tdee(db, profile, commit=False)
 
     macros_changed = (
         profile.current_calorie_target != old_kcal

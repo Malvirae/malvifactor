@@ -8,8 +8,6 @@ from app.api.deps import get_current_user
 from app.api.v1.profile import _get_or_create_profile
 from app.core.database import get_db
 from app.core.timezone import (
-    local_day_end,
-    local_day_start,
     local_today,
     to_local_date,
 )
@@ -31,8 +29,8 @@ from app.services.tdee_engine import (
     compute_daily_tdee_series,
     compute_weekly_recap,
     get_target_history_rows,
+    get_user_weight_trend_series,
     is_real_weekly_checkin_clause,
-    resolve_analytics_day_weight,
     upsert_target_history,
 )
 from app.services.weekly_recap_snapshot import (
@@ -353,26 +351,24 @@ async def get_analytics(
         for row in intake_res.all()
     }
 
-    start_dt = local_day_start(start_date)
-    end_dt = local_day_end(end_date)
-    weights_res = await db.execute(
-        select(WeightLog)
-        .where(
-            WeightLog.user_id == current_user.id,
-            WeightLog.measured_at >= start_dt,
-            WeightLog.measured_at <= end_dt,
+    trend_points, weight_trend_mode, weight_trend_use_goal = (
+        await get_user_weight_trend_series(
+            db,
+            current_user.id,
+            up_to_date=end_date,
+            profile=profile,
+            user=current_user,
         )
-        .order_by(WeightLog.measured_at.asc())
     )
-    weight_by_day: dict[date, WeightLog] = {}
-    for w in weights_res.scalars().all():
-        weight_by_day[to_local_date(w.measured_at)] = w
+    trend_by_day = {pt.date: pt for pt in trend_points}
 
     tdee_series = await compute_daily_tdee_series(
         db,
         profile,
         start_date=start_date,
         end_date=end_date,
+        user=current_user,
+        prefetched_trend_points=trend_points,
     )
     if (
         tdee_series.latest_tdee_kcal > 0
@@ -395,13 +391,6 @@ async def get_analytics(
     )
     current_target_kcal: float | None = fallback_target_kcal
 
-    weight_pairs_by_day: dict[date, tuple[float, float | None]] = {
-        d: (w.weight_kg, w.trend_weight_kg) for d, w in weight_by_day.items()
-    }
-    latest_weight_date = (
-        max(weight_pairs_by_day.keys()) if weight_pairs_by_day else None
-    )
-
     points: list[AnalyticsPoint] = []
     for offset in range(days):
         day = start_date + timedelta(days=offset)
@@ -413,18 +402,20 @@ async def get_analytics(
                 current_target_kcal = round(history_rows[target_idx].target_kcal, 0)
             target_idx += 1
 
-        weight_kg, trend_weight_kg = resolve_analytics_day_weight(
-            day=day,
-            weight_by_day=weight_pairs_by_day,
-            latest_weight_date=latest_weight_date,
-        )
+        trend_pt = trend_by_day.get(day)
+        scale_weight_kg = trend_pt.scale_weight_kg if trend_pt is not None else None
+        trend_weight_kg = trend_pt.trend_weight_kg if trend_pt is not None else None
+        daily_slope_kg = trend_pt.daily_slope_kg if trend_pt is not None else None
+
         points.append(
             AnalyticsPoint(
                 date=day,
                 intake_kcal=intake_by_day.get(day, 0.0),
                 target_kcal=current_target_kcal,
-                weight_kg=weight_kg,
+                weight_kg=scale_weight_kg,
+                scale_weight_kg=scale_weight_kg,
                 trend_weight_kg=trend_weight_kg,
+                daily_slope_kg=daily_slope_kg,
                 estimated_tdee_kcal=tdee_series.daily_tdee.get(
                     day, tdee_series.latest_tdee_kcal
                 ),
@@ -439,4 +430,6 @@ async def get_analytics(
         valid_nutrition_days_21d=tdee_series.valid_nutrition_days_21d,
         window_days=tdee_series.window_days,
         weights_in_window_count=tdee_series.weights_in_window_count,
+        weight_trend_mode=weight_trend_mode,
+        weight_trend_use_goal=weight_trend_use_goal,
     )

@@ -330,10 +330,15 @@ class _DashboardBody extends StatelessWidget {
             : data.profile.currentTdeeKcal;
 
     final weightSpots = <FlSpot>[];
+    final weightScaleSpots = <FlSpot>[];
     for (var i = 0; i < last7Analytics.length; i++) {
       final trend = last7Analytics[i].trendWeightKg;
+      final scale = last7Analytics[i].scaleWeightKg ?? last7Analytics[i].weightKg;
       if (trend != null) {
         weightSpots.add(FlSpot(i.toDouble(), trend));
+      }
+      if (scale != null) {
+        weightScaleSpots.add(FlSpot(i.toDouble(), scale));
       }
     }
 
@@ -561,10 +566,13 @@ class _DashboardBody extends StatelessWidget {
                           title: 'Tendance de poids',
                           subtitle: '7 derniers jours',
                           value: latestTrend != null
-                              ? '${latestTrend.toStringAsFixed(1).replaceAll('.', ',')} kg'
+                              ? '${latestTrend.toStringAsFixed(2).replaceAll('.', ',')} kg'
                               : '-- kg',
                           color: AppColors.weight,
                           spots: weightSpots,
+                          scatterSpots: weightScaleSpots,
+                          curved: true,
+                          showAreaGradient: true,
                           onTap: () =>
                               onOpenMetric(MetricCategory.weightTrend),
                         ),
@@ -800,6 +808,9 @@ class _InsightSparkCard extends StatelessWidget {
     required this.value,
     required this.color,
     required this.spots,
+    this.scatterSpots,
+    this.curved = false,
+    this.showAreaGradient = false,
     required this.onTap,
   });
 
@@ -808,13 +819,23 @@ class _InsightSparkCard extends StatelessWidget {
   final String value;
   final Color color;
   final List<FlSpot> spots;
+  final List<FlSpot>? scatterSpots;
+  final bool curved;
+  final bool showAreaGradient;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final ys = spots.map((s) => s.y).toList();
-    final minY = ys.isEmpty ? 0.0 : ys.reduce(math.min) - 1;
-    final maxY = ys.isEmpty ? 10.0 : ys.reduce(math.max) + 1;
+    final ys = <double>[
+      ...spots.map((s) => s.y),
+      if (scatterSpots != null) ...scatterSpots!.map((s) => s.y),
+    ];
+    final span = ys.length >= 2
+        ? (ys.reduce(math.max) - ys.reduce(math.min))
+        : 1.0;
+    final pad = curved ? math.max(0.35, span * 0.25) : 1.0;
+    final minY = ys.isEmpty ? 0.0 : ys.reduce(math.min) - pad;
+    final maxY = ys.isEmpty ? 10.0 : ys.reduce(math.max) + pad;
 
     return PressableScale(
       onTap: onTap,
@@ -867,11 +888,14 @@ class _InsightSparkCard extends StatelessWidget {
                           lineBarsData: [
                             LineChartBarData(
                               spots: spots,
-                              isCurved: false,
+                              isCurved: curved,
+                              curveSmoothness: 0.35,
+                              preventCurveOverShooting: true,
+                              isStrokeCapRound: true,
                               color: color,
-                              barWidth: 2.2,
+                              barWidth: curved ? 2.4 : 2.2,
                               dotData: FlDotData(
-                                show: true,
+                                show: !curved,
                                 getDotPainter: (_, __, ___, ____) =>
                                     FlDotCirclePainter(
                                   radius: 2.8,
@@ -880,7 +904,38 @@ class _InsightSparkCard extends StatelessWidget {
                                   strokeColor: color,
                                 ),
                               ),
+                              belowBarData: showAreaGradient
+                                  ? BarAreaData(
+                                      show: true,
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          color.withValues(alpha: 0.20),
+                                          color.withValues(alpha: 0.0),
+                                        ],
+                                      ),
+                                    )
+                                  : BarAreaData(show: false),
                             ),
+                            if (scatterSpots != null && scatterSpots!.isNotEmpty)
+                              LineChartBarData(
+                                spots: scatterSpots!,
+                                isCurved: false,
+                                color: Colors.transparent,
+                                barWidth: 0,
+                                dotData: FlDotData(
+                                  show: true,
+                                  getDotPainter: (_, __, ___, ____) =>
+                                      FlDotCirclePainter(
+                                    radius: 2.1,
+                                    color: AppColors.textPrimary
+                                        .withValues(alpha: 0.48),
+                                    strokeWidth: 0.8,
+                                    strokeColor: color.withValues(alpha: 0.65),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),

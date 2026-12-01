@@ -103,6 +103,12 @@ class User(Base):
     ai_daily_limit_override: Mapped[int | None] = mapped_column(
         Integer, nullable=True, default=None
     )
+    weight_trend_mode: Mapped[str] = mapped_column(
+        String(8), default="v2", server_default="v2", nullable=False
+    )
+    weight_trend_use_goal: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     household_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("households.id", ondelete="SET NULL"),

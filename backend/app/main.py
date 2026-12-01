@@ -508,6 +508,18 @@ async def lifespan(_: FastAPI):
         )
         await conn.execute(
             text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS weight_trend_mode VARCHAR(8) NOT NULL DEFAULT 'v2';"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS weight_trend_use_goal BOOLEAN NOT NULL DEFAULT FALSE;"
+            )
+        )
+        await conn.execute(
+            text(
                 "ALTER TABLE app_settings "
                 "ALTER COLUMN value TYPE TEXT;"
             )
