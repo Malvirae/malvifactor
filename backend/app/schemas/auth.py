@@ -55,6 +55,16 @@ class RegistrationStatusResponse(BaseModel):
     allow_public_registration: bool
 
 
+class HouseholdMemberBriefResponse(BaseModel):
+    """Public summary of another active member in the same household."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    display_name: str
+    username: str
+
+
 class UserResponse(BaseModel):
     """Authenticated user public representation."""
 
@@ -68,4 +78,8 @@ class UserResponse(BaseModel):
     is_active: bool
     household_id: int | None = None
     household_name: str | None = None
+    household_members_count: int = 1
+    other_household_members: list[HouseholdMemberBriefResponse] = Field(
+        default_factory=list
+    )
     created_at: datetime

@@ -50,6 +50,7 @@ class FoodLogItemModel {
     this.recipeServings,
     this.recipeTotalWeightG,
     this.recipeServingWeightG,
+    this.addedByName,
   });
 
   final String id;
@@ -73,6 +74,7 @@ class FoodLogItemModel {
   final double? recipeServings;
   final double? recipeTotalWeightG;
   final double? recipeServingWeightG;
+  final String? addedByName;
 
   factory FoodLogItemModel.fromJson(Map<String, dynamic> json) {
     final foodId = json['food_id'] as String?;
@@ -82,6 +84,7 @@ class FoodLogItemModel {
         (recipeId != null
             ? 'recipe'
             : (foodId == null ? 'quick_add' : null));
+    final rawAddedBy = (json['added_by_name'] as String?)?.trim();
     return FoodLogItemModel(
       id: json['id'] as String,
       loggedDate: json['logged_date'] as String,
@@ -105,6 +108,9 @@ class FoodLogItemModel {
       recipeTotalWeightG: (json['recipe_total_weight_g'] as num?)?.toDouble(),
       recipeServingWeightG:
           (json['recipe_serving_weight_g'] as num?)?.toDouble(),
+      addedByName: (rawAddedBy != null && rawAddedBy.isNotEmpty)
+          ? rawAddedBy
+          : null,
     );
   }
 }

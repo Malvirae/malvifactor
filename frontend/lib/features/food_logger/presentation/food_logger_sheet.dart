@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/network/dio_client.dart';
@@ -21,6 +22,7 @@ import 'package:malvifactor/features/food_logger/presentation/meal_ai_estimate_s
 import 'package:malvifactor/features/food_logger/presentation/quantity_bottom_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/barcode_input_field.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
+import 'package:malvifactor/features/food_logger/presentation/widgets/household_share_pill.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/presentation/journal_screen.dart';
@@ -106,6 +108,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   bool _loadingLocal = false;
   bool _loadingOff = false;
   bool _submittingQuick = false;
+  bool _quickShareWithHousehold = false;
   bool _basketExpanded = false;
   bool _suppressInitialAutoFocus = false;
 
@@ -698,19 +701,27 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   Future<void> _openMealAiEstimate() async {
     _suppressInitialAutoFocus = true;
     _searchFocusNode.unfocus();
-    final confirmed = await openMealAiEstimateSheet(context);
+    final basketHour = ref.read(foodBasketProvider).targetHour;
+    final confirmed = await openMealAiEstimateSheet(
+      context,
+      targetDate: widget.targetDate,
+      initialTime: widget.initialTime ?? TimeOfDay(hour: basketHour, minute: 0),
+    );
     if (confirmed == null || !mounted) return;
     if (confirmed.logImmediately) {
       try {
-        await ref.read(foodRepositoryProvider).logQuickAdd(
+        final sharedNames = await ref.read(foodRepositoryProvider).logQuickAdd(
               loggedDate: widget.targetDate,
-              loggedTime: widget.initialTime ?? TimeOfDay.now(),
+              loggedTime: confirmed.loggedTime ??
+                  widget.initialTime ??
+                  TimeOfDay(hour: basketHour, minute: 0),
               customName: confirmed.name,
               quantityG: confirmed.quantityG,
               kcal: confirmed.kcal,
               proteinG: confirmed.proteinG,
               fatG: confirmed.fatG,
               carbsG: confirmed.carbsG,
+              shareWithHousehold: confirmed.shareWithHousehold,
             );
         ref.invalidate(dashboardProvider);
         ref.invalidate(
@@ -722,7 +733,11 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('« ${confirmed.name} » loggé dans ton journal !'),
+            content: Text(
+              sharedNames.isNotEmpty
+                  ? formatHouseholdAddedMessage(sharedNames)
+                  : '« ${confirmed.name} » loggé dans ton journal !',
+            ),
             backgroundColor: AppColors.carbs,
           ),
         );
@@ -738,14 +753,21 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       }
       return;
     }
-    ref.read(foodBasketProvider.notifier).addQuickAdd(
-          name: confirmed.name,
-          quantityG: confirmed.quantityG,
-          kcal: confirmed.kcal,
-          proteinG: confirmed.proteinG,
-          fatG: confirmed.fatG,
-          carbsG: confirmed.carbsG,
-        );
+    final basketNotifier = ref.read(foodBasketProvider.notifier);
+    if (confirmed.loggedTime != null) {
+      basketNotifier.setTargetHour(confirmed.loggedTime!.hour);
+    }
+    if (confirmed.shareWithHousehold) {
+      basketNotifier.setShareWithHousehold(true);
+    }
+    basketNotifier.addQuickAdd(
+      name: confirmed.name,
+      quantityG: confirmed.quantityG,
+      kcal: confirmed.kcal,
+      proteinG: confirmed.proteinG,
+      fatG: confirmed.fatG,
+      carbsG: confirmed.carbsG,
+    );
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('« ${confirmed.name} » ajouté au panier.'),
@@ -914,20 +936,25 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
 
     if (!logAlone) {
       HapticFeedback.lightImpact();
-      ref.read(foodBasketProvider.notifier).addQuickAdd(
-            name: name,
-            quantityG: weightG ?? 0.0,
-            kcal: kcal,
-            proteinG: protein,
-            fatG: fat,
-            carbsG: carbs,
-          );
+      final notifier = ref.read(foodBasketProvider.notifier);
+      if (_quickShareWithHousehold) {
+        notifier.setShareWithHousehold(true);
+      }
+      notifier.addQuickAdd(
+        name: name,
+        quantityG: weightG ?? 0.0,
+        kcal: kcal,
+        proteinG: protein,
+        fatG: fat,
+        carbsG: carbs,
+      );
       _quickNameController.clear();
       _quickWeightController.clear();
       _quickKcalController.text = '0';
       _quickProteinController.text = '0';
       _quickFatController.text = '0';
       _quickCarbsController.text = '0';
+      setState(() => _quickShareWithHousehold = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('« $name » ajouté au panier.'),
@@ -938,10 +965,11 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       return;
     }
 
+    final shouldShare = _quickShareWithHousehold;
     setState(() => _submittingQuick = true);
     try {
       final hour = ref.read(foodBasketProvider).targetHour;
-      await ref.read(foodRepositoryProvider).logQuickAdd(
+      final sharedNames = await ref.read(foodRepositoryProvider).logQuickAdd(
             loggedDate: widget.targetDate,
             loggedTime: TimeOfDay(hour: hour, minute: 0),
             customName: name,
@@ -950,6 +978,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
             proteinG: protein,
             fatG: fat,
             carbsG: carbs,
+            shareWithHousehold: shouldShare,
           );
       ref.invalidate(dashboardProvider);
       ref.invalidate(
@@ -961,6 +990,15 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       ref.invalidate(fullMetricContextProvider);
       ref.invalidate(foodSuggestionsProvider);
       if (!mounted) return;
+      setState(() => _quickShareWithHousehold = false);
+      if (sharedNames.isNotEmpty) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(formatHouseholdAddedMessage(sharedNames)),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
@@ -975,16 +1013,24 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   }
 
   Future<void> _submitBasket() async {
-    final error = await ref.read(foodBasketProvider.notifier).submitBasket();
+    final result = await ref.read(foodBasketProvider.notifier).submitBasket();
     if (!mounted) return;
-    if (error != null) {
+    if (result.error != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Erreur lors de l’enregistrement : $error'),
+          content: Text('Erreur lors de l’enregistrement : ${result.error}'),
           backgroundColor: AppColors.error,
         ),
       );
       return;
+    }
+    if (result.sharedWithNames.isNotEmpty) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(formatHouseholdAddedMessage(result.sharedWithNames)),
+          backgroundColor: AppColors.success,
+        ),
+      );
     }
     Navigator.of(context).pop();
   }
@@ -1047,6 +1093,18 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
                         ],
                       ),
                     ),
+                    if (ref.watch(profileProvider).valueOrNull
+                            ?.canShareWithHousehold ??
+                        false) ...[
+                      const SizedBox(width: 6),
+                      HouseholdSharePill(
+                        compact: true,
+                        shareWithHousehold: basket.shareWithHousehold,
+                        onChanged: (val) => ref
+                            .read(foodBasketProvider.notifier)
+                            .setShareWithHousehold(val),
+                      ),
+                    ],
                     const SizedBox(width: 8),
                     // Live Calorie Gauge pill (isolated with .select)
                     Expanded(
@@ -1918,6 +1976,20 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   }
 
   Widget _buildQuickAddTab() {
+    final profile = ref.watch(profileProvider).valueOrNull;
+    final canShareHousehold = profile?.canShareWithHousehold ?? false;
+    final targetHour = ref.watch(
+      foodBasketProvider.select((b) => b.targetHour),
+    );
+    final now = DateTime.now();
+    final isToday = widget.targetDate.year == now.year &&
+        widget.targetDate.month == now.month &&
+        widget.targetDate.day == now.day;
+    final dateStr = isToday
+        ? 'Aujourd’hui'
+        : DateFormat('d MMM', 'fr_FR').format(widget.targetDate);
+    final timeStr = '${targetHour.toString().padLeft(2, '0')}:00';
+
     return ListView(
       padding: const EdgeInsets.only(top: 6, bottom: 16),
       children: [
@@ -2023,6 +2095,58 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
             ),
           ],
         ),
+        if (canShareHousehold) ...[
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              InkWell(
+                onTap: () => _pickTargetHour(targetHour),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  height: 34,
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        LucideIcons.calendarClock,
+                        size: 14,
+                        color: AppColors.textSecondary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '$dateStr · $timeStr',
+                        style: AppTheme.numericStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: HouseholdSharePill(
+                    shareWithHousehold: _quickShareWithHousehold,
+                    onChanged: (val) =>
+                        setState(() => _quickShareWithHousehold = val),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 20),
         Row(
           children: [

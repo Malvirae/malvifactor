@@ -20,6 +20,7 @@ from app.core.security import (
 from app.models.user import AppSetting, Household, User, UserProfile
 from app.schemas.auth import (
     ChangePasswordRequest,
+    HouseholdMemberBriefResponse,
     LoginRequest,
     RefreshRequest,
     RegisterRequest,
@@ -35,11 +36,20 @@ from app.services.access_control import (
     parse_bool_setting,
     validate_public_registration_allowed,
 )
+from app.services.household_log_sharing import (
+    HouseholdMemberBrief,
+    compute_household_membership_info,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def _serialize_user_response(user: User) -> UserResponse:
+def _serialize_user_response(
+    user: User,
+    *,
+    household_members_count: int = 1,
+    other_household_members: list[HouseholdMemberBrief] | None = None,
+) -> UserResponse:
     return UserResponse(
         id=user.id,
         email=user.email,
@@ -49,6 +59,15 @@ def _serialize_user_response(user: User) -> UserResponse:
         is_active=bool(user.is_active),
         household_id=user.household_id,
         household_name=user.household.name if user.household is not None else None,
+        household_members_count=household_members_count,
+        other_household_members=[
+            HouseholdMemberBriefResponse(
+                id=m.id,
+                display_name=m.display_name,
+                username=m.username,
+            )
+            for m in (other_household_members or [])
+        ],
         created_at=user.created_at,
     )
 
@@ -242,9 +261,28 @@ async def refresh_tokens(
 @router.get("/me", response_model=UserResponse)
 async def read_current_user(
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> UserResponse:
     """Return the currently authenticated user's account, admin flag, and household."""
-    return _serialize_user_response(current_user)
+    hh_count = 1
+    hh_others: list[HouseholdMemberBrief] = []
+    if current_user.household_id is not None:
+        res = await db.execute(
+            select(User).where(
+                User.household_id == current_user.household_id,
+                User.is_active.is_(True),
+            )
+        )
+        hh_count, hh_others = compute_household_membership_info(
+            list(res.scalars().all()),
+            current_user_id=current_user.id,
+            current_household_id=current_user.household_id,
+        )
+    return _serialize_user_response(
+        current_user,
+        household_members_count=hh_count,
+        other_household_members=hh_others,
+    )
 
 
 @router.post("/change-password")

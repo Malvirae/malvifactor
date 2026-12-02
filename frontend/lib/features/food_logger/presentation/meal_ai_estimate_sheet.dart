@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
@@ -15,6 +16,8 @@ import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/ai/data/ai_repository.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
+import 'package:malvifactor/features/food_logger/presentation/widgets/household_share_pill.dart';
+import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 
 /// Merge newly dictated words onto existing text with a single separating space
 /// so previously typed or dictated content is never overwritten.
@@ -44,6 +47,8 @@ class MealAiConfirmedItem {
     required this.fatG,
     required this.carbsG,
     this.logImmediately = false,
+    this.shareWithHousehold = false,
+    this.loggedTime,
   });
 
   final String name;
@@ -55,11 +60,19 @@ class MealAiConfirmedItem {
 
   /// True for 1-tap `Logger ce plat` from Menu Scanner (logs straight to journal).
   final bool logImmediately;
+
+  /// True when the user explicitly toggled `👥 Foyer` for this single add.
+  final bool shareWithHousehold;
+
+  /// Optional time override selected inside the AI confirmation step.
+  final TimeOfDay? loggedTime;
 }
 
 Future<MealAiConfirmedItem?> openMealAiEstimateSheet(
-  BuildContext context,
-) {
+  BuildContext context, {
+  DateTime? targetDate,
+  TimeOfDay? initialTime,
+}) {
   return showModalBottomSheet<MealAiConfirmedItem>(
     context: context,
     useRootNavigator: true,
@@ -69,12 +82,22 @@ Future<MealAiConfirmedItem?> openMealAiEstimateSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
     ),
-    builder: (_) => const MealAiEstimateSheet(),
+    builder: (_) => MealAiEstimateSheet(
+      targetDate: targetDate,
+      initialTime: initialTime,
+    ),
   );
 }
 
 class MealAiEstimateSheet extends ConsumerStatefulWidget {
-  const MealAiEstimateSheet({super.key});
+  const MealAiEstimateSheet({
+    super.key,
+    this.targetDate,
+    this.initialTime,
+  });
+
+  final DateTime? targetDate;
+  final TimeOfDay? initialTime;
 
   @override
   ConsumerState<MealAiEstimateSheet> createState() =>
@@ -139,6 +162,8 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
   double? _activeMultiplier = 1.0;
   double _breakdownScale = 1.0;
   bool _isProgrammaticUpdate = false;
+  bool _shareWithHousehold = false;
+  late TimeOfDay _selectedTime;
 
   void _attachSelectAllOnFocus(
     FocusNode node,
@@ -161,6 +186,7 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
   @override
   void initState() {
     super.initState();
+    _selectedTime = widget.initialTime ?? TimeOfDay.now();
     _micPulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 900),
@@ -647,6 +673,8 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
       return;
     }
 
+    final share = _shareWithHousehold;
+    setState(() => _shareWithHousehold = false);
     HapticFeedback.lightImpact();
     Navigator.of(context).pop(
       MealAiConfirmedItem(
@@ -656,6 +684,8 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
         proteinG: protein < 0 ? 0.0 : protein,
         fatG: fat < 0 ? 0.0 : fat,
         carbsG: carbs < 0 ? 0.0 : carbs,
+        shareWithHousehold: share,
+        loggedTime: _selectedTime,
       ),
     );
   }
@@ -736,7 +766,87 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
     }
   }
 
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      useRootNavigator: true,
+      initialTime: _selectedTime,
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedTime = picked);
+    }
+  }
+
+  Widget _buildDateTimeShareRow() {
+    final profile = ref.watch(profileProvider).valueOrNull;
+    final canShareHousehold = profile?.canShareWithHousehold ?? false;
+    if (!canShareHousehold) {
+      return const SizedBox.shrink();
+    }
+    final targetDate = widget.targetDate ?? DateTime.now();
+    final now = DateTime.now();
+    final isToday = targetDate.year == now.year &&
+        targetDate.month == now.month &&
+        targetDate.day == now.day;
+    final dateStr = isToday
+        ? 'Aujourd’hui'
+        : DateFormat('d MMM', 'fr_FR').format(targetDate);
+    final timeStr =
+        '${_selectedTime.hour.toString().padLeft(2, '0')}:${_selectedTime.minute.toString().padLeft(2, '0')}';
+
+    return Row(
+      children: [
+        InkWell(
+          onTap: _pickTime,
+          borderRadius: BorderRadius.circular(999),
+          child: Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  LucideIcons.calendarClock,
+                  size: 14,
+                  color: AppColors.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '$dateStr · $timeStr',
+                  style: AppTheme.numericStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: HouseholdSharePill(
+              shareWithHousehold: _shareWithHousehold,
+              onChanged: (val) => setState(() => _shareWithHousehold = val),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   void _logMenuRecommendation(MenuRecommendationModel rec) {
+    final share = _shareWithHousehold;
+    setState(() => _shareWithHousehold = false);
     HapticFeedback.lightImpact();
     Navigator.of(context).pop(
       MealAiConfirmedItem(
@@ -747,6 +857,8 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
         fatG: rec.fatG,
         carbsG: rec.carbsG,
         logImmediately: true,
+        shareWithHousehold: share,
+        loggedTime: _selectedTime,
       ),
     );
   }
@@ -890,6 +1002,10 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
             ),
           ),
           const SizedBox(height: 12),
+          _buildDateTimeShareRow(),
+          if (ref.watch(profileProvider).valueOrNull?.canShareWithHousehold ??
+              false)
+            const SizedBox(height: 10),
           for (final rec in _menuResult!.recommendations) ...[
             Container(
               margin: const EdgeInsets.only(bottom: 10),
@@ -2149,6 +2265,12 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
         if (_errorMessage != null) ...[
           const SizedBox(height: 10),
           _ErrorBanner(message: _errorMessage!),
+        ],
+
+        if (ref.watch(profileProvider).valueOrNull?.canShareWithHousehold ??
+            false) ...[
+          const SizedBox(height: 14),
+          _buildDateTimeShareRow(),
         ],
 
         const SizedBox(height: 18),

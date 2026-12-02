@@ -26,6 +26,7 @@ class FoodLogCreate(BaseModel):
     protein_g: float | None = Field(default=None, ge=0.0)
     fat_g: float | None = Field(default=None, ge=0.0)
     carbs_g: float | None = Field(default=None, ge=0.0)
+    share_with_household: bool = False
 
     @model_validator(mode="after")
     def validate_source(self) -> "FoodLogCreate":
@@ -93,6 +94,8 @@ class FoodLogItem(BaseModel):
     recipe_servings: float | None = None
     recipe_total_weight_g: float | None = None
     recipe_serving_weight_g: float | None = None
+    added_by_name: str | None = None
+    shared_with_names: list[str] = Field(default_factory=list)
 
 
 class DayLogsResponse(BaseModel):
@@ -196,10 +199,36 @@ class FoodLogBatchCreateRequest(BaseModel):
     logged_date: date
     logged_time: time
     items: list[BatchLogItemInput] = Field(..., min_length=1)
+    share_with_household: bool = False
 
 
 class FoodLogBatchCreateResponse(BaseModel):
-    """Created entries and updated daily macro totals."""
+    """Created entries, updated daily macro totals, and household recipients if shared."""
 
     created_entries: list[FoodLogItem]
     totals: MacroSummary
+    shared_with_names: list[str] = Field(default_factory=list)
+
+
+class FoodLogShareHouseholdResponse(BaseModel):
+    """Result of duplicating one or more food logs to other active household members."""
+
+    copied_count: int
+    shared_with_names: list[str] = Field(default_factory=list)
+
+
+class FoodLogShareSlotHouseholdRequest(BaseModel):
+    """Duplicate all logs in a meal time slot to other active household members."""
+
+    logged_at: datetime | None = None
+    window_minutes: int = Field(default=15, ge=0, le=180)
+    logged_date: date | None = None
+    slot_hour: int | None = Field(default=None, ge=0, le=23)
+
+    @model_validator(mode="after")
+    def validate_slot(self) -> "FoodLogShareSlotHouseholdRequest":
+        if self.logged_at is None and (
+            self.logged_date is None or self.slot_hour is None
+        ):
+            raise ValueError("Provide logged_at or both logged_date and slot_hour")
+        return self

@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.user import DietStyle, GoalType, ProteinPreference, Sex
+from app.schemas.auth import HouseholdMemberBriefResponse
 
 ActivityLevel = Literal[
     "sedentary",
@@ -53,6 +54,10 @@ class ProfileResponse(BaseModel):
     is_admin: bool = False
     household_id: int | None = None
     household_name: str | None = None
+    household_members_count: int = 1
+    other_household_members: list[HouseholdMemberBriefResponse] = Field(
+        default_factory=list
+    )
     ai_enabled: bool = True
     maintenance_banner: str = ""
     weight_trend_mode: WeightTrendMode = "v2"

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
@@ -8,9 +9,11 @@ import 'package:malvifactor/features/analytics/providers/analytics_provider.dart
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
+import 'package:malvifactor/features/food_logger/presentation/widgets/household_share_pill.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/presentation/journal_screen.dart';
+import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
 
 enum QuantitySheetOutcome { addedToBasket, loggedSingle }
@@ -43,6 +46,7 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
   FoodModel? _food;
   double _quantityG = 100.0;
   bool _isSubmitting = false;
+  bool _shareWithHousehold = false;
 
   @override
   void initState() {
@@ -124,32 +128,40 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
     if (_selectedTime.hour != ref.read(foodBasketProvider).targetHour) {
       notifier.setTargetHour(_selectedTime.hour);
     }
+    if (_shareWithHousehold) {
+      notifier.setShareWithHousehold(true);
+    }
     if (_food != null) {
       notifier.addFood(_food!, quantityG: _quantityG);
     } else if (widget.recipe != null) {
       notifier.addRecipe(widget.recipe!, quantityG: _quantityG);
     }
+    setState(() => _shareWithHousehold = false);
     Navigator.of(context).pop(QuantitySheetOutcome.addedToBasket);
   }
 
   Future<void> _submitSingle() async {
     if (_quantityG <= 0) return;
+    final shouldShare = _shareWithHousehold;
     setState(() => _isSubmitting = true);
     try {
       final repo = ref.read(foodRepositoryProvider);
+      final List<String> sharedNames;
       if (_food != null) {
-        await repo.logFood(
+        sharedNames = await repo.logFood(
           loggedDate: widget.targetDate,
           loggedTime: _selectedTime,
           foodId: _food!.id,
           quantityG: _quantityG,
+          shareWithHousehold: shouldShare,
         );
       } else {
-        await repo.logRecipe(
+        sharedNames = await repo.logRecipe(
           loggedDate: widget.targetDate,
           loggedTime: _selectedTime,
           recipeId: widget.recipe!.id,
           quantityG: _quantityG,
+          shareWithHousehold: shouldShare,
         );
       }
       ref.invalidate(dashboardProvider);
@@ -162,6 +174,15 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
       ref.invalidate(fullMetricContextProvider);
       ref.invalidate(foodSuggestionsProvider);
       if (!mounted) return;
+      setState(() => _shareWithHousehold = false);
+      if (sharedNames.isNotEmpty) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(formatHouseholdAddedMessage(sharedNames)),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
       Navigator.of(context).pop(QuantitySheetOutcome.loggedSingle);
     } catch (e) {
       if (!mounted) return;
@@ -177,6 +198,8 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final profile = ref.watch(profileProvider).valueOrNull;
+    final canShareHousehold = profile?.canShareWithHousehold ?? false;
     final factor = _quantityG / 100.0;
     final kcal = _kcal100 * factor;
     final protein = _protein100 * factor;
@@ -184,6 +207,13 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
     final carbs = _carbs100 * factor;
     final timeStr =
         '${_selectedTime.hour.toString().padLeft(2, '0')}:${_selectedTime.minute.toString().padLeft(2, '0')}';
+    final now = DateTime.now();
+    final isToday = widget.targetDate.year == now.year &&
+        widget.targetDate.month == now.month &&
+        widget.targetDate.day == now.day;
+    final dateStr = isToday
+        ? 'Aujourd’hui'
+        : DateFormat('d MMM', 'fr_FR').format(widget.targetDate);
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -253,29 +283,52 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _LiveMacro(
-                  label: 'Calories',
-                  value: '${kcal.round()}',
-                  unit: 'kcal',
-                  color: AppColors.calories,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _LiveMacro(
+                      label: 'Calories',
+                      value: '${kcal.round()}',
+                      unit: 'kcal',
+                      color: AppColors.calories,
+                    ),
+                  ),
                 ),
-                _LiveMacro(
-                  label: 'Protéines',
-                  value: protein.toStringAsFixed(1),
-                  unit: 'g',
-                  color: AppColors.protein,
+                const SizedBox(width: 6),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _LiveMacro(
+                      label: 'Protéines',
+                      value: protein.toStringAsFixed(1),
+                      unit: 'g',
+                      color: AppColors.protein,
+                    ),
+                  ),
                 ),
-                _LiveMacro(
-                  label: 'Lipides',
-                  value: fat.toStringAsFixed(1),
-                  unit: 'g',
-                  color: AppColors.fat,
+                const SizedBox(width: 6),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _LiveMacro(
+                      label: 'Lipides',
+                      value: fat.toStringAsFixed(1),
+                      unit: 'g',
+                      color: AppColors.fat,
+                    ),
+                  ),
                 ),
-                _LiveMacro(
-                  label: 'Glucides',
-                  value: carbs.toStringAsFixed(1),
-                  unit: 'g',
-                  color: AppColors.carbs,
+                const SizedBox(width: 6),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _LiveMacro(
+                      label: 'Glucides',
+                      value: carbs.toStringAsFixed(1),
+                      unit: 'g',
+                      color: AppColors.carbs,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -311,6 +364,58 @@ class _QuantityBottomSheetState extends ConsumerState<QuantityBottomSheet> {
               ),
             ),
           ),
+          if (canShareHousehold) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                InkWell(
+                  onTap: _pickTime,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    height: 34,
+                    padding: const EdgeInsets.symmetric(horizontal: 11),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          LucideIcons.calendarClock,
+                          size: 14,
+                          color: AppColors.textSecondary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '$dateStr · $timeStr',
+                          style: AppTheme.numericStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: HouseholdSharePill(
+                      shareWithHousehold: _shareWithHousehold,
+                      onChanged: (val) =>
+                          setState(() => _shareWithHousehold = val),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 18),
           Row(
             children: [

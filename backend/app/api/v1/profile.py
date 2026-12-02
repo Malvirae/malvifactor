@@ -16,7 +16,12 @@ from app.models.user import (
     User,
     UserProfile,
 )
+from app.schemas.auth import HouseholdMemberBriefResponse
 from app.schemas.profile import ProfileResponse, ProfileUpdate
+from app.services.household_log_sharing import (
+    HouseholdMemberBrief,
+    compute_household_membership_info,
+)
 from app.services.access_control import (
     DEFAULT_AI_ENABLED,
     DEFAULT_MAINTENANCE_BANNER,
@@ -141,18 +146,49 @@ async def _load_runtime_app_flags(db: AsyncSession) -> tuple[bool, str]:
     return ai_enabled, banner
 
 
+async def _load_household_membership(
+    db: AsyncSession,
+    user: User,
+) -> tuple[int, list[HouseholdMemberBrief]]:
+    if user.household_id is None:
+        return 1, []
+    res = await db.execute(
+        select(User).where(
+            User.household_id == user.household_id,
+            User.is_active.is_(True),
+        )
+    )
+    members = list(res.scalars().all())
+    return compute_household_membership_info(
+        members,
+        current_user_id=user.id,
+        current_household_id=user.household_id,
+    )
+
+
 def _serialize_profile(
     profile: UserProfile,
     user: User,
     *,
     ai_enabled: bool = True,
     maintenance_banner: str = "",
+    household_members_count: int = 1,
+    other_household_members: list[HouseholdMemberBrief] | None = None,
 ) -> ProfileResponse:
     return ProfileResponse.model_validate(profile).model_copy(
         update={
             "is_admin": bool(user.is_admin),
             "household_id": user.household_id,
             "household_name": user.household.name if user.household is not None else None,
+            "household_members_count": household_members_count,
+            "other_household_members": [
+                HouseholdMemberBriefResponse(
+                    id=m.id,
+                    display_name=m.display_name,
+                    username=m.username,
+                )
+                for m in (other_household_members or [])
+            ],
             "ai_enabled": ai_enabled,
             "maintenance_banner": maintenance_banner,
             "weight_trend_mode": normalize_weight_trend_mode(user.weight_trend_mode),
@@ -170,11 +206,14 @@ async def get_profile(
     profile = await _get_or_create_profile(db, current_user)
     await refresh_profile_daily_tdee(db, profile, commit=True)
     ai_enabled, maintenance_banner = await _load_runtime_app_flags(db)
+    hh_count, hh_others = await _load_household_membership(db, current_user)
     return _serialize_profile(
         profile,
         current_user,
         ai_enabled=ai_enabled,
         maintenance_banner=maintenance_banner,
+        household_members_count=hh_count,
+        other_household_members=hh_others,
     )
 
 
@@ -396,11 +435,14 @@ async def update_profile(
     await db.commit()
     await db.refresh(profile)
     ai_enabled, maintenance_banner = await _load_runtime_app_flags(db)
+    hh_count, hh_others = await _load_household_membership(db, current_user)
     return _serialize_profile(
         profile,
         current_user,
         ai_enabled=ai_enabled,
         maintenance_banner=maintenance_banner,
+        household_members_count=hh_count,
+        other_household_members=hh_others,
     )
 
 

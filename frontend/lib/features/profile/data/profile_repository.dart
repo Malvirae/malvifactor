@@ -5,6 +5,40 @@ import 'package:intl/intl.dart';
 import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/storage/session_cache.dart';
 
+class HouseholdMemberModel {
+  const HouseholdMemberModel({
+    required this.id,
+    required this.displayName,
+    required this.username,
+  });
+
+  final String id;
+  final String displayName;
+  final String username;
+
+  String get shortName {
+    final trimmed = displayName.trim();
+    if (trimmed.isEmpty) return username.trim();
+    return trimmed.split(RegExp(r'\s+')).first;
+  }
+
+  factory HouseholdMemberModel.fromJson(Map<String, dynamic> json) {
+    return HouseholdMemberModel(
+      id: json['id'] as String,
+      displayName: (json['display_name'] as String? ?? '').trim(),
+      username: (json['username'] as String? ?? '').trim(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'display_name': displayName,
+      'username': username,
+    };
+  }
+}
+
 class UserProfileModel {
   const UserProfileModel({
     required this.userId,
@@ -30,6 +64,8 @@ class UserProfileModel {
     this.isAdmin = false,
     this.householdId,
     this.householdName,
+    this.householdMembersCount = 1,
+    this.otherHouseholdMembers = const [],
     this.aiEnabled = true,
     this.maintenanceBanner = '',
     this.weightTrendMode = 'v2',
@@ -60,14 +96,25 @@ class UserProfileModel {
   final bool isAdmin;
   final int? householdId;
   final String? householdName;
+  final int householdMembersCount;
+  final List<HouseholdMemberModel> otherHouseholdMembers;
   final bool aiEnabled;
   final String maintenanceBanner;
   final String weightTrendMode;
   final bool weightTrendUseGoal;
   final DateTime updatedAt;
 
+  bool get canShareWithHousehold => householdMembersCount > 1;
+
   factory UserProfileModel.fromJson(Map<String, dynamic> json) {
     final rawMode = (json['weight_trend_mode'] as String? ?? 'v2').trim().toLowerCase();
+    final rawOtherMembers = json['other_household_members'] as List<dynamic>?;
+    final otherMembers = rawOtherMembers == null
+        ? const <HouseholdMemberModel>[]
+        : rawOtherMembers
+            .whereType<Map<String, dynamic>>()
+            .map(HouseholdMemberModel.fromJson)
+            .toList();
     return UserProfileModel(
       userId: json['user_id'] as String,
       sex: json['sex'] as String,
@@ -95,6 +142,9 @@ class UserProfileModel {
       isAdmin: (json['is_admin'] as bool?) ?? false,
       householdId: (json['household_id'] as num?)?.toInt(),
       householdName: json['household_name'] as String?,
+      householdMembersCount:
+          (json['household_members_count'] as num?)?.toInt() ?? 1,
+      otherHouseholdMembers: otherMembers,
       aiEnabled: (json['ai_enabled'] as bool?) ?? true,
       maintenanceBanner: (json['maintenance_banner'] as String? ?? '').trim(),
       weightTrendMode: rawMode == 'v1' ? 'v1' : 'v2',
@@ -130,6 +180,9 @@ class UserProfileModel {
       'is_admin': isAdmin,
       'household_id': householdId,
       'household_name': householdName,
+      'household_members_count': householdMembersCount,
+      'other_household_members':
+          otherHouseholdMembers.map((m) => m.toJson()).toList(),
       'ai_enabled': aiEnabled,
       'maintenance_banner': maintenanceBanner,
       'weight_trend_mode': weightTrendMode,

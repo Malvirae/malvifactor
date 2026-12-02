@@ -792,41 +792,56 @@ class FoodRepository {
     return FoodModel.fromJson(res.data!);
   }
 
-  Future<void> logFood({
+  List<String> _parseSharedWithNames(Map<String, dynamic>? data) {
+    final raw = data?['shared_with_names'];
+    if (raw is! List) return const [];
+    return raw
+        .map((e) => e.toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  Future<List<String>> logFood({
     required DateTime loggedDate,
     required TimeOfDay loggedTime,
     required String foodId,
     required double quantityG,
+    bool shareWithHousehold = false,
   }) async {
-    await _dio.post<Map<String, dynamic>>(
+    final res = await _dio.post<Map<String, dynamic>>(
       '/api/v1/logs',
       data: {
         'logged_date': DateFormat('yyyy-MM-dd').format(loggedDate),
         'logged_time': _formatTime(loggedTime),
         'food_id': foodId,
         'quantity_g': quantityG,
+        if (shareWithHousehold) 'share_with_household': true,
       },
     );
+    return _parseSharedWithNames(res.data);
   }
 
-  Future<void> logRecipe({
+  Future<List<String>> logRecipe({
     required DateTime loggedDate,
     required TimeOfDay loggedTime,
     required String recipeId,
     required double quantityG,
+    bool shareWithHousehold = false,
   }) async {
-    await _dio.post<Map<String, dynamic>>(
+    final res = await _dio.post<Map<String, dynamic>>(
       '/api/v1/logs',
       data: {
         'logged_date': DateFormat('yyyy-MM-dd').format(loggedDate),
         'logged_time': _formatTime(loggedTime),
         'recipe_id': recipeId,
         'quantity_g': quantityG,
+        if (shareWithHousehold) 'share_with_household': true,
       },
     );
+    return _parseSharedWithNames(res.data);
   }
 
-  Future<void> logQuickAdd({
+  Future<List<String>> logQuickAdd({
     required DateTime loggedDate,
     required TimeOfDay loggedTime,
     required String customName,
@@ -835,8 +850,9 @@ class FoodRepository {
     required double proteinG,
     required double fatG,
     required double carbsG,
+    bool shareWithHousehold = false,
   }) async {
-    await _dio.post<Map<String, dynamic>>(
+    final res = await _dio.post<Map<String, dynamic>>(
       '/api/v1/logs',
       data: {
         'logged_date': DateFormat('yyyy-MM-dd').format(loggedDate),
@@ -847,23 +863,28 @@ class FoodRepository {
         'protein_g': proteinG,
         'fat_g': fatG,
         'carbs_g': carbsG,
+        if (shareWithHousehold) 'share_with_household': true,
       },
     );
+    return _parseSharedWithNames(res.data);
   }
 
-  Future<void> batchCreateLogs({
+  Future<List<String>> batchCreateLogs({
     required DateTime loggedDate,
     required TimeOfDay loggedTime,
     required List<Map<String, dynamic>> items,
+    bool shareWithHousehold = false,
   }) async {
-    await _dio.post<Map<String, dynamic>>(
+    final res = await _dio.post<Map<String, dynamic>>(
       '/api/v1/logs/batch',
       data: {
         'logged_date': DateFormat('yyyy-MM-dd').format(loggedDate),
         'logged_time': _formatTime(loggedTime),
         'items': items,
+        if (shareWithHousehold) 'share_with_household': true,
       },
     );
+    return _parseSharedWithNames(res.data);
   }
 }
 

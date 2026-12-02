@@ -14,10 +14,12 @@ import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/food_logger_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
+import 'package:malvifactor/features/food_logger/presentation/widgets/household_share_pill.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/data/journal_repository.dart';
 import 'package:malvifactor/features/journal/providers/journal_providers.dart';
+import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/shared/widgets/main_shell.dart';
 import 'package:malvifactor/shared/widgets/week_date_strip.dart';
 
@@ -536,6 +538,81 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     }
   }
 
+  Future<void> _shareSlotToHousehold(
+    BuildContext context,
+    WidgetRef ref,
+    DateTime slotDate,
+    int hour,
+    List<FoodLogItemModel> hourEntries,
+  ) async {
+    if (hourEntries.isEmpty) return;
+    final profile = ref.read(profileProvider).valueOrNull;
+    if (profile == null || !profile.canShareWithHousehold) return;
+
+    final peerNames = profile.otherHouseholdMembers
+        .map((m) => m.displayName.isNotEmpty ? m.displayName : m.username)
+        .toList();
+    final targetLabel = formatHouseholdNamesList(peerNames);
+    final count = hourEntries.length;
+    final hourLabel = '${hour.toString().padLeft(2, '0')}:00';
+    final itemsPhrase =
+        count > 1 ? 'les $count aliments' : 'l’aliment';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Copier vers le foyer ?'),
+        content: Text(
+          'Copier $itemsPhrase de ce créneau ($hourLabel) vers $targetLabel ?',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.group_add_outlined, size: 16),
+            label: const Text('Copier'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    try {
+      final result = await ref
+          .read(journalRepositoryProvider)
+          .shareSlotWithHousehold(
+            date: slotDate,
+            hour: hour,
+          );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatHouseholdCopiedMessage(
+              result.sharedWithNames,
+              sourceItemCount: count,
+            ),
+          ),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de copier ce créneau : $e'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
   Future<void> _openEditLogSheet(
     BuildContext context,
     WidgetRef ref,
@@ -868,6 +945,14 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                                 _toggleSelection(item.id),
                             onEditItem: (item) =>
                                 _openEditLogSheet(context, ref, item),
+                            onShareSlotToHousehold: (hour, hourEntries) =>
+                                _shareSlotToHousehold(
+                              context,
+                              ref,
+                              pageDate,
+                              hour,
+                              hourEntries,
+                            ),
                             onDeleteItem: (item) async {
                               setState(() => _selectedIds.remove(item.id));
                               final error = await ref
@@ -1006,6 +1091,7 @@ class _JournalDayPage extends ConsumerStatefulWidget {
     required this.onAddAtHour,
     required this.onToggleSelect,
     required this.onEditItem,
+    this.onShareSlotToHousehold,
     required this.onDeleteItem,
   });
 
@@ -1021,6 +1107,8 @@ class _JournalDayPage extends ConsumerStatefulWidget {
   final ValueChanged<int> onAddAtHour;
   final ValueChanged<FoodLogItemModel> onToggleSelect;
   final ValueChanged<FoodLogItemModel> onEditItem;
+  final Future<void> Function(int hour, List<FoodLogItemModel> entries)?
+      onShareSlotToHousehold;
   final Future<void> Function(FoodLogItemModel) onDeleteItem;
 
   @override
@@ -1208,9 +1296,15 @@ class _JournalDayPageState extends ConsumerState<_JournalDayPage> {
                   entries: entries,
                   selectedIds: widget.selectedIds,
                   pendingAction: widget.pendingAction,
+                  canShareHousehold: ref
+                          .watch(profileProvider)
+                          .valueOrNull
+                          ?.canShareWithHousehold ??
+                      false,
                   onAddAtHour: widget.onAddAtHour,
                   onToggleSelect: widget.onToggleSelect,
                   onEditItem: widget.onEditItem,
+                  onShareSlotToHousehold: widget.onShareSlotToHousehold,
                   onDeleteItem: widget.onDeleteItem,
                 ),
         ),
@@ -1387,9 +1481,11 @@ class JournalHourlyTimelineList extends StatelessWidget {
     required this.entries,
     required this.selectedIds,
     required this.pendingAction,
+    this.canShareHousehold = false,
     required this.onAddAtHour,
     required this.onToggleSelect,
     required this.onEditItem,
+    this.onShareSlotToHousehold,
     required this.onDeleteItem,
     this.nowOverride,
   });
@@ -1399,9 +1495,12 @@ class JournalHourlyTimelineList extends StatelessWidget {
   final List<FoodLogItemModel> entries;
   final Set<String> selectedIds;
   final BatchActionType? pendingAction;
+  final bool canShareHousehold;
   final ValueChanged<int> onAddAtHour;
   final ValueChanged<FoodLogItemModel> onToggleSelect;
   final ValueChanged<FoodLogItemModel> onEditItem;
+  final Future<void> Function(int hour, List<FoodLogItemModel> entries)?
+      onShareSlotToHousehold;
   final Future<void> Function(FoodLogItemModel) onDeleteItem;
   final DateTime? nowOverride;
 
@@ -1615,7 +1714,7 @@ class JournalHourlyTimelineList extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      if (hasEntries)
+                      if (hasEntries) ...[
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerRight,
@@ -1630,8 +1729,46 @@ class JournalHourlyTimelineList extends StatelessWidget {
                               ),
                             ),
                           ),
-                        )
-                      else if (isCurrentHour)
+                        ),
+                        if (canShareHousehold &&
+                            onShareSlotToHousehold != null) ...[
+                          const SizedBox(width: 6),
+                          Tooltip(
+                            message: 'Copier ce repas vers le foyer',
+                            child: Semantics(
+                              button: true,
+                              label: 'Copier ce repas vers le foyer',
+                              child: PressableScale(
+                                onTap: () =>
+                                    onShareSlotToHousehold!(hour, hourEntries),
+                                scale: 0.90,
+                                haptic: true,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  width: 26,
+                                  height: 26,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1E222B),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.10),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.group_add_outlined,
+                                    size: 14.5,
+                                    color: AppColors.calories
+                                        .withValues(alpha: 0.85),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ] else if (isCurrentHour)
                         Expanded(
                           child: Container(
                             height: 1.2,
@@ -1843,6 +1980,47 @@ class JournalHourlyTimelineList extends StatelessWidget {
                                                               Color(0xFF94A3B8),
                                                           height: 1.15,
                                                         ),
+                                                      ),
+                                                    ],
+                                                    if (item.addedByName !=
+                                                            null &&
+                                                        item.addedByName!
+                                                            .isNotEmpty) ...[
+                                                      const SizedBox(
+                                                          height: 2.0),
+                                                      Row(
+                                                        mainAxisSize:
+                                                            MainAxisSize.min,
+                                                        children: [
+                                                          const Icon(
+                                                            Icons
+                                                                .people_outline,
+                                                            size: 11.5,
+                                                            color: AppColors
+                                                                .textMuted,
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 4),
+                                                          Flexible(
+                                                            child: Text(
+                                                              'Ajouté par ${item.addedByName!}',
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style:
+                                                                  const TextStyle(
+                                                                fontSize: 11,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w500,
+                                                                color: AppColors
+                                                                    .textMuted,
+                                                                height: 1.15,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
                                                       ),
                                                     ],
                                                     const SizedBox(height: 4),
@@ -2580,6 +2758,7 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
   String? _currentServingLabel;
   late TimeOfDay _selectedTime;
   bool _isSaving = false;
+  bool _isSharing = false;
   bool _isProgrammaticUpdate = false;
 
   late final TextEditingController _nameCtrl;
@@ -2785,9 +2964,39 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
     }
   }
 
+  Future<void> _copyToHousehold() async {
+    if (_isSharing || _isSaving) return;
+    HapticFeedback.lightImpact();
+    setState(() => _isSharing = true);
+    try {
+      final result = await ref
+          .read(journalRepositoryProvider)
+          .shareLogWithHousehold(widget.item.id);
+      if (!mounted) return;
+      setState(() => _isSharing = false);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(formatHouseholdCopiedMessage(result.sharedWithNames)),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSharing = false);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text('Impossible de copier vers le foyer : $e'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
+    final canShareHousehold =
+        ref.watch(profileProvider).valueOrNull?.canShareWithHousehold ?? false;
     final freeFallbackRatio =
         (_baseQtyG > 0 && _currentQtyG > 0) ? (_currentQtyG / _baseQtyG) : 1.0;
 
@@ -3036,6 +3245,40 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
                     )
                   : const Text('Mettre à jour'),
             ),
+            if (canShareHousehold) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _isSharing || _isSaving ? null : _copyToHousehold,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(44),
+                  foregroundColor: AppColors.textPrimary,
+                  side: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.12),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: _isSharing
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.calories,
+                        ),
+                      )
+                    : Icon(
+                        Icons.group_add_outlined,
+                        size: 17,
+                        color: AppColors.calories.withValues(alpha: 0.90),
+                      ),
+                label: const Text(
+                  'Copier vers le foyer',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
           ],
         ),
       ),

@@ -24,6 +24,7 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.food import Food, Recipe
+    from app.models.user import User
 
 
 class WeightSource(StrEnum):
@@ -71,6 +72,13 @@ class FoodLog(Base):
     protein_g: Mapped[float] = mapped_column(Float, nullable=False)
     fat_g: Mapped[float] = mapped_column(Float, nullable=False)
     carbs_g: Mapped[float] = mapped_column(Float, nullable=False)
+    added_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        default=None,
+        index=True,
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -78,6 +86,11 @@ class FoodLog(Base):
 
     food: Mapped["Food | None"] = relationship("Food", lazy="noload")
     recipe: Mapped["Recipe | None"] = relationship("Recipe", lazy="noload")
+    added_by_user: Mapped["User | None"] = relationship(
+        "User",
+        foreign_keys=[added_by_user_id],
+        lazy="noload",
+    )
 
 
 class WeightLog(Base):

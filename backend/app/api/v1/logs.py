@@ -9,12 +9,19 @@ from sqlalchemy.orm import joinedload
 from app.api.deps import get_current_user
 from app.api.v1.profile import _get_or_create_profile
 from app.core.database import get_db
-from app.core.timezone import local_today
+from app.core.timezone import APP_TZ, local_today
 from app.models.food import Food, FoodSource, Recipe
 from app.models.tracking import FoodLog
 from app.models.user import User
 from app.services.access_control import can_access_food, can_access_recipe
 from app.services.food_log_scaling import resolve_free_log_update
+from app.services.household_log_sharing import (
+    HouseholdMemberBrief,
+    build_household_copy_specs,
+    filter_active_household_recipients,
+    resolve_added_by_name,
+    resolve_slot_bounds,
+)
 from app.services.tdee_engine import get_targets_for_date, refresh_profile_daily_tdee
 from app.schemas.logs import (
     DayLogsResponse,
@@ -27,6 +34,8 @@ from app.schemas.logs import (
     FoodLogCreate,
     FoodLogItem,
     FoodLogMoveRequest,
+    FoodLogShareHouseholdResponse,
+    FoodLogShareSlotHouseholdRequest,
     FoodLogUpdate,
     MacroSummary,
 )
@@ -38,6 +47,9 @@ def _serialize_log_item(
     log: FoodLog,
     food: Food | None,
     recipe: Recipe | None,
+    *,
+    added_by_user: User | None = None,
+    shared_with_names: list[str] | None = None,
 ) -> FoodLogItem:
     if food is not None:
         display_name = food.name
@@ -67,6 +79,14 @@ def _serialize_log_item(
         if recipe_servings and recipe_servings > 0:
             recipe_serving_weight_g = round(recipe.total_weight_g / recipe_servings, 1)
 
+    added_by_name = resolve_added_by_name(
+        added_by_user_id=log.added_by_user_id,
+        owner_user_id=log.user_id,
+        added_by_display_name=(
+            added_by_user.display_name if added_by_user is not None else None
+        ),
+    )
+
     return FoodLogItem(
         id=log.id,
         logged_date=log.logged_date,
@@ -90,7 +110,80 @@ def _serialize_log_item(
         recipe_servings=recipe_servings,
         recipe_total_weight_g=recipe_total_weight_g,
         recipe_serving_weight_g=recipe_serving_weight_g,
+        added_by_name=added_by_name,
+        shared_with_names=list(shared_with_names or []),
     )
+
+
+async def _load_active_household_recipients(
+    db: AsyncSession,
+    current_user: User,
+) -> tuple[list[HouseholdMemberBrief], list[User]]:
+    """Load other active users in the exact same household."""
+    if current_user.household_id is None:
+        return [], []
+    res = await db.execute(
+        select(User).where(
+            User.household_id == current_user.household_id,
+            User.is_active.is_(True),
+            User.id != current_user.id,
+        )
+    )
+    users = list(res.scalars().all())
+    recipients = filter_active_household_recipients(
+        users,
+        actor_user_id=current_user.id,
+        actor_household_id=current_user.household_id,
+    )
+    users_by_id = {u.id: u for u in users}
+    ordered_users = [users_by_id[r.id] for r in recipients if r.id in users_by_id]
+    return recipients, ordered_users
+
+
+def _enqueue_household_copies(
+    db: AsyncSession,
+    source_logs: list[FoodLog],
+    *,
+    actor_user_id: UUID,
+    recipients: list[HouseholdMemberBrief],
+) -> list[FoodLog]:
+    """Create independent FoodLog copies for each active household recipient."""
+    specs = build_household_copy_specs(
+        source_logs,
+        actor_user_id=actor_user_id,
+        recipients=recipients,
+    )
+    copies: list[FoodLog] = []
+    for spec in specs:
+        copy_row = FoodLog(
+            user_id=spec.user_id,
+            added_by_user_id=spec.added_by_user_id,
+            logged_date=spec.logged_date,
+            logged_time=spec.logged_time,
+            food_id=spec.food_id,
+            recipe_id=spec.recipe_id,
+            custom_name=spec.custom_name,
+            quantity_g=spec.quantity_g,
+            kcal=spec.kcal,
+            protein_g=spec.protein_g,
+            fat_g=spec.fat_g,
+            carbs_g=spec.carbs_g,
+        )
+        db.add(copy_row)
+        copies.append(copy_row)
+    return copies
+
+
+async def _refresh_recipients_tdee_if_past(
+    db: AsyncSession,
+    recipient_users: list[User],
+    target_date: date,
+) -> None:
+    if not recipient_users or target_date >= local_today():
+        return
+    for recipient_user in recipient_users:
+        recipient_profile = await _get_or_create_profile(db, recipient_user)
+        await refresh_profile_daily_tdee(db, recipient_profile, commit=True)
 
 
 async def _load_enriched_logs(
@@ -99,6 +192,9 @@ async def _load_enriched_logs(
 ) -> list[FoodLogItem]:
     food_ids = list({log.food_id for log in logs if log.food_id is not None})
     recipe_ids = list({log.recipe_id for log in logs if log.recipe_id is not None})
+    author_ids = list(
+        {log.added_by_user_id for log in logs if log.added_by_user_id is not None}
+    )
 
     foods_map: dict[UUID, Food] = {}
     if food_ids:
@@ -110,11 +206,21 @@ async def _load_enriched_logs(
         res = await db.execute(select(Recipe).where(Recipe.id.in_(recipe_ids)))
         recipes_map = {r.id: r for r in res.scalars().all()}
 
+    authors_map: dict[UUID, User] = {}
+    if author_ids:
+        res = await db.execute(select(User).where(User.id.in_(author_ids)))
+        authors_map = {u.id: u for u in res.scalars().all()}
+
     return [
         _serialize_log_item(
             log,
             foods_map.get(log.food_id) if log.food_id else None,
             recipes_map.get(log.recipe_id) if log.recipe_id else None,
+            added_by_user=(
+                authors_map.get(log.added_by_user_id)
+                if log.added_by_user_id
+                else None
+            ),
         )
         for log in logs
     ]
@@ -129,7 +235,11 @@ async def get_day_logs(
     """Return chronological food timeline and macro totals/targets/remaining for a day."""
     stmt = (
         select(FoodLog)
-        .options(joinedload(FoodLog.food), joinedload(FoodLog.recipe))
+        .options(
+            joinedload(FoodLog.food),
+            joinedload(FoodLog.recipe),
+            joinedload(FoodLog.added_by_user),
+        )
         .where(
             FoodLog.user_id == current_user.id,
             FoodLog.logged_date == target_date,
@@ -138,7 +248,15 @@ async def get_day_logs(
     )
     result = await db.execute(stmt)
     logs = list(result.scalars().all())
-    entries = [_serialize_log_item(log, log.food, log.recipe) for log in logs]
+    entries = [
+        _serialize_log_item(
+            log,
+            log.food,
+            log.recipe,
+            added_by_user=log.added_by_user,
+        )
+        for log in logs
+    ]
 
     total_kcal = round(sum(e.kcal for e in entries), 1)
     total_protein = round(sum(e.protein_g for e in entries), 1)
@@ -248,6 +366,7 @@ async def create_food_log(
 
     log = FoodLog(
         user_id=current_user.id,
+        added_by_user_id=None,
         logged_date=payload.logged_date,
         logged_time=payload.logged_time,
         food_id=payload.food_id,
@@ -260,12 +379,34 @@ async def create_food_log(
         carbs_g=carbs_g,
     )
     db.add(log)
+
+    shared_with_names: list[str] = []
+    recipient_users: list[User] = []
+    if payload.share_with_household and current_user.household_id is not None:
+        recipients, recipient_users = await _load_active_household_recipients(
+            db, current_user
+        )
+        if recipients:
+            _enqueue_household_copies(
+                db,
+                [log],
+                actor_user_id=current_user.id,
+                recipients=recipients,
+            )
+            shared_with_names = [r.display_name for r in recipients]
+
     await db.commit()
     await db.refresh(log)
     if log.logged_date < local_today():
         profile = await _get_or_create_profile(db, current_user)
         await refresh_profile_daily_tdee(db, profile, commit=True)
-    return _serialize_log_item(log, food, recipe)
+        await _refresh_recipients_tdee_if_past(db, recipient_users, log.logged_date)
+    return _serialize_log_item(
+        log,
+        food,
+        recipe,
+        shared_with_names=shared_with_names,
+    )
 
 
 @router.post(
@@ -358,6 +499,7 @@ async def batch_create_food_logs(
 
         log = FoodLog(
             user_id=current_user.id,
+            added_by_user_id=None,
             logged_date=payload.logged_date,
             logged_time=payload.logged_time,
             food_id=item.food_id,
@@ -372,6 +514,21 @@ async def batch_create_food_logs(
         db.add(log)
         created_logs.append(log)
 
+    shared_with_names: list[str] = []
+    recipient_users: list[User] = []
+    if payload.share_with_household and current_user.household_id is not None:
+        recipients, recipient_users = await _load_active_household_recipients(
+            db, current_user
+        )
+        if recipients:
+            _enqueue_household_copies(
+                db,
+                created_logs,
+                actor_user_id=current_user.id,
+                recipients=recipients,
+            )
+            shared_with_names = [r.display_name for r in recipients]
+
     await db.commit()
     for log in created_logs:
         await db.refresh(log)
@@ -379,6 +536,9 @@ async def batch_create_food_logs(
     if payload.logged_date < local_today():
         profile = await _get_or_create_profile(db, current_user)
         await refresh_profile_daily_tdee(db, profile, commit=True)
+        await _refresh_recipients_tdee_if_past(
+            db, recipient_users, payload.logged_date
+        )
 
     totals_res = await db.execute(
         select(
@@ -400,7 +560,121 @@ async def batch_create_food_logs(
     )
 
     entries = await _load_enriched_logs(db, created_logs)
-    return FoodLogBatchCreateResponse(created_entries=entries, totals=totals)
+    return FoodLogBatchCreateResponse(
+        created_entries=entries,
+        totals=totals,
+        shared_with_names=shared_with_names,
+    )
+
+
+@router.post(
+    "/share-slot-household",
+    response_model=FoodLogShareHouseholdResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def share_slot_with_household(
+    payload: FoodLogShareSlotHouseholdRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> FoodLogShareHouseholdResponse:
+    """Duplicate all of the current user's food logs in a meal time slot to active household members."""
+    try:
+        target_date, start_time, end_time = resolve_slot_bounds(
+            logged_at=payload.logged_at,
+            window_minutes=payload.window_minutes,
+            logged_date=payload.logged_date,
+            slot_hour=payload.slot_hour,
+            local_dt_converter=lambda dt: dt.astimezone(APP_TZ),
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    res = await db.execute(
+        select(FoodLog)
+        .where(
+            FoodLog.user_id == current_user.id,
+            FoodLog.logged_date == target_date,
+            FoodLog.logged_time >= start_time,
+            FoodLog.logged_time <= end_time,
+        )
+        .order_by(FoodLog.logged_time.asc(), FoodLog.created_at.asc())
+    )
+    source_logs = list(res.scalars().all())
+    if not source_logs:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Aucun aliment trouvé dans ce créneau.",
+        )
+
+    recipients, recipient_users = await _load_active_household_recipients(
+        db, current_user
+    )
+    if not recipients:
+        return FoodLogShareHouseholdResponse(copied_count=0, shared_with_names=[])
+
+    copies = _enqueue_household_copies(
+        db,
+        source_logs,
+        actor_user_id=current_user.id,
+        recipients=recipients,
+    )
+    await db.commit()
+    await _refresh_recipients_tdee_if_past(db, recipient_users, target_date)
+
+    return FoodLogShareHouseholdResponse(
+        copied_count=len(copies),
+        shared_with_names=[r.display_name for r in recipients],
+    )
+
+
+@router.post(
+    "/{log_id}/share-household",
+    response_model=FoodLogShareHouseholdResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def share_log_with_household(
+    log_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> FoodLogShareHouseholdResponse:
+    """Duplicate a single food log owned by current_user to all other active household members."""
+    res = await db.execute(
+        select(FoodLog).where(
+            FoodLog.id == log_id,
+            FoodLog.user_id == current_user.id,
+        )
+    )
+    source_log = res.scalar_one_or_none()
+    if source_log is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Entrée introuvable.",
+        )
+
+    recipients, recipient_users = await _load_active_household_recipients(
+        db, current_user
+    )
+    if not recipients:
+        return FoodLogShareHouseholdResponse(copied_count=0, shared_with_names=[])
+
+    copies = _enqueue_household_copies(
+        db,
+        [source_log],
+        actor_user_id=current_user.id,
+        recipients=recipients,
+    )
+    await db.commit()
+    await _refresh_recipients_tdee_if_past(
+        db, recipient_users, source_log.logged_date
+    )
+
+    return FoodLogShareHouseholdResponse(
+        copied_count=len(copies),
+        shared_with_names=[r.display_name for r in recipients],
+    )
 
 
 async def _get_owned_log(

@@ -554,6 +554,19 @@ async def lifespan(_: FastAPI):
                 "ON target_history (user_id, effective_from DESC, created_at DESC);"
             )
         )
+        await conn.execute(
+            text(
+                "ALTER TABLE food_logs "
+                "ADD COLUMN IF NOT EXISTS added_by_user_id UUID "
+                "REFERENCES users(id) ON DELETE SET NULL;"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_food_logs_added_by_user_id "
+                "ON food_logs (added_by_user_id);"
+            )
+        )
     await _backfill_households_and_admin()
     await _backfill_target_history()
     await _backfill_weight_trends_and_goal_starts()

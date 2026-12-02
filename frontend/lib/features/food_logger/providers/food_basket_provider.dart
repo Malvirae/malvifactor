@@ -212,18 +212,32 @@ class BasketItem {
   }
 }
 
+class BasketSubmitResult {
+  const BasketSubmitResult({
+    this.error,
+    this.sharedWithNames = const [],
+  });
+
+  final String? error;
+  final List<String> sharedWithNames;
+
+  bool get isSuccess => error == null;
+}
+
 class FoodBasketState {
   const FoodBasketState({
     required this.targetDate,
     required this.targetHour,
     this.items = const [],
     this.isSubmitting = false,
+    this.shareWithHousehold = false,
   });
 
   final DateTime targetDate;
   final int targetHour;
   final List<BasketItem> items;
   final bool isSubmitting;
+  final bool shareWithHousehold;
 
   double get totalKcal => items.fold(0.0, (sum, i) => sum + i.kcal);
   double get totalProteinG => items.fold(0.0, (sum, i) => sum + i.proteinG);
@@ -252,12 +266,14 @@ class FoodBasketState {
     int? targetHour,
     List<BasketItem>? items,
     bool? isSubmitting,
+    bool? shareWithHousehold,
   }) {
     return FoodBasketState(
       targetDate: targetDate ?? this.targetDate,
       targetHour: targetHour ?? this.targetHour,
       items: items ?? this.items,
       isSubmitting: isSubmitting ?? this.isSubmitting,
+      shareWithHousehold: shareWithHousehold ?? this.shareWithHousehold,
     );
   }
 }
@@ -282,11 +298,16 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
       targetHour: hour.clamp(0, 23),
       items: const [],
       isSubmitting: false,
+      shareWithHousehold: false,
     );
   }
 
   void setTargetHour(int hour) {
     state = state.copyWith(targetHour: hour.clamp(0, 23));
+  }
+
+  void setShareWithHousehold(bool share) {
+    state = state.copyWith(shareWithHousehold: share);
   }
 
   void addItem(BasketItem item) {
@@ -467,17 +488,25 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
   }
 
   void clearBasket() {
-    state = state.copyWith(items: const [], isSubmitting: false);
+    state = state.copyWith(
+      items: const [],
+      isSubmitting: false,
+      shareWithHousehold: false,
+    );
   }
 
-  Future<String?> submitBasket() async {
-    if (state.items.isEmpty || state.isSubmitting) return null;
+  Future<BasketSubmitResult> submitBasket() async {
+    if (state.items.isEmpty || state.isSubmitting) {
+      return const BasketSubmitResult();
+    }
+    final shouldShare = state.shareWithHousehold;
     state = state.copyWith(isSubmitting: true);
     try {
-      await _ref.read(foodRepositoryProvider).batchCreateLogs(
+      final sharedNames = await _ref.read(foodRepositoryProvider).batchCreateLogs(
             loggedDate: state.targetDate,
             loggedTime: TimeOfDay(hour: state.targetHour, minute: 0),
             items: state.items.map((e) => e.toBatchPayloadItem()).toList(),
+            shareWithHousehold: shouldShare,
           );
       _ref.invalidate(
         journalDayByDateProvider(journalDateKey(state.targetDate)),
@@ -489,10 +518,10 @@ class FoodBasketNotifier extends StateNotifier<FoodBasketState> {
       _ref.invalidate(fullMetricContextProvider);
       _ref.invalidate(foodSuggestionsProvider);
       clearBasket();
-      return null;
+      return BasketSubmitResult(sharedWithNames: sharedNames);
     } catch (e) {
       state = state.copyWith(isSubmitting: false);
-      return e.toString();
+      return BasketSubmitResult(error: e.toString());
     }
   }
 }

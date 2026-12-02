@@ -5,6 +5,30 @@ import 'package:intl/intl.dart';
 
 import 'package:malvifactor/core/network/dio_client.dart';
 
+class HouseholdShareResult {
+  const HouseholdShareResult({
+    required this.copiedCount,
+    required this.sharedWithNames,
+  });
+
+  final int copiedCount;
+  final List<String> sharedWithNames;
+
+  factory HouseholdShareResult.fromJson(Map<String, dynamic> json) {
+    final rawNames = json['shared_with_names'];
+    final names = rawNames is List
+        ? rawNames
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
+        : const <String>[];
+    return HouseholdShareResult(
+      copiedCount: (json['copied_count'] as num?)?.toInt() ?? 0,
+      sharedWithNames: names,
+    );
+  }
+}
+
 class JournalRepository {
   JournalRepository(this._dio);
 
@@ -94,6 +118,33 @@ class JournalRepository {
       '/api/v1/logs/batch-delete',
       data: {'log_ids': logIds},
     );
+  }
+
+  Future<HouseholdShareResult> shareLogWithHousehold(String logId) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/logs/$logId/share-household',
+    );
+    return HouseholdShareResult.fromJson(res.data ?? const {});
+  }
+
+  Future<HouseholdShareResult> shareSlotWithHousehold({
+    required DateTime date,
+    required int hour,
+    int windowMinutes = 15,
+  }) async {
+    final safeHour = hour.clamp(0, 23);
+    final dateStr = DateFormat('yyyy-MM-dd').format(date);
+    final hh = safeHour.toString().padLeft(2, '0');
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/logs/share-slot-household',
+      data: {
+        'logged_at': '${dateStr}T$hh:00:00',
+        'window_minutes': windowMinutes,
+        'logged_date': dateStr,
+        'slot_hour': safeHour,
+      },
+    );
+    return HouseholdShareResult.fromJson(res.data ?? const {});
   }
 }
 
