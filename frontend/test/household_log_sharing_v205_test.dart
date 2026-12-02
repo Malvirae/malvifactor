@@ -6,8 +6,10 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
+import 'package:malvifactor/features/food_logger/presentation/food_logger_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/quantity_bottom_sheet.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/household_share_pill.dart';
+import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/data/journal_repository.dart';
 import 'package:malvifactor/features/journal/presentation/journal_screen.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
@@ -168,43 +170,157 @@ void main() {
       expect(find.byIcon(Icons.person_outline_rounded), findsNothing);
     });
 
-    testWidgets('HouseholdSharePill toggles Moi <-> Foyer (+ Éloïse)', (
-      tester,
-    ) async {
-      var share = false;
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            profileProvider.overrideWith(
-              (ref) => ProfileNotifier(
-                ref,
-                ProfileRepository(Dio()),
-                autoLoad: false,
-              )..setProfile(_profile(membersCount: 2, others: const [_eloise])),
-            ),
-          ],
-          child: MaterialApp(
-            theme: ThemeData.dark(useMaterial3: true),
-            home: Scaffold(
-              body: StatefulBuilder(
-                builder: (ctx, setState) => HouseholdSharePill(
-                  shareWithHousehold: share,
-                  onChanged: (val) => setState(() => share = val),
+    testWidgets(
+      'HouseholdSharePill toggles strictly Moi <-> Foyer with fixed 76 px width and peer Tooltip',
+      (tester) async {
+        var share = false;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              profileProvider.overrideWith(
+                (ref) => ProfileNotifier(
+                  ref,
+                  ProfileRepository(Dio()),
+                  autoLoad: false,
+                )..setProfile(_profile(membersCount: 2, others: const [_eloise])),
+              ),
+            ],
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: Scaffold(
+                body: Center(
+                  child: StatefulBuilder(
+                    builder: (ctx, setState) => HouseholdSharePill(
+                      shareWithHousehold: share,
+                      onChanged: (val) => setState(() => share = val),
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Moi'), findsOneWidget);
-      await tester.tap(find.text('Moi'));
-      await tester.pumpAndSettle();
+        expect(find.text('Moi'), findsOneWidget);
+        expect(find.textContaining('Éloïse'), findsNothing);
+        final moiWidth =
+            tester.getSize(find.byType(HouseholdSharePill)).width;
+        expect(moiWidth, kHouseholdSharePillWidth);
 
-      expect(share, isTrue);
-      expect(find.text('Foyer (+ Éloïse)'), findsOneWidget);
-    });
+        await tester.tap(find.text('Moi'));
+        await tester.pumpAndSettle();
+
+        expect(share, isTrue);
+        expect(find.text('Foyer'), findsOneWidget);
+        expect(find.textContaining('Éloïse'), findsNothing);
+        final foyerWidth =
+            tester.getSize(find.byType(HouseholdSharePill)).width;
+        expect(foyerWidth, kHouseholdSharePillWidth);
+        expect(foyerWidth, moiWidth);
+
+        final tooltip = tester.widget<Tooltip>(find.byType(Tooltip));
+        expect(tooltip.message, 'Partagé avec Éloïse');
+      },
+    );
+
+    testWidgets(
+      'FoodLoggerHeaderBar keeps calorie gauge width strictly invariant across Moi/Foyer and 0..15 plate items',
+      (tester) async {
+        late ProviderContainer container;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              profileProvider.overrideWith(
+                (ref) => ProfileNotifier(
+                  ref,
+                  ProfileRepository(Dio()),
+                  autoLoad: false,
+                )..setProfile(_profile(membersCount: 2, others: const [_eloise])),
+              ),
+            ],
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(360, 800),
+                  disableAnimations: true,
+                ),
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 360,
+                    child: Consumer(
+                      builder: (ctx, ref, _) {
+                        container = ProviderScope.containerOf(ctx);
+                        return FoodLoggerHeaderBar(
+                          alreadyLoggedKcal: 2075,
+                          dayCalorieTarget: 2165,
+                          basketExpanded: false,
+                          onClose: () {},
+                          onPickTargetHour: (_) {},
+                          onToggleBasketExpanded: () {},
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        container
+            .read(foodBasketProvider.notifier)
+            .initSession(DateTime(2026, 12, 2), 21);
+        await tester.pumpAndSettle();
+
+        final gaugeFinder =
+            find.byKey(const ValueKey<String>('food_logger_calorie_gauge'));
+        final plateFinder =
+            find.byKey(const ValueKey<String>('food_logger_plate_button'));
+        final pillFinder = find.byType(HouseholdSharePill);
+
+        expect(find.text('21:00'), findsOneWidget);
+        expect(find.text('Moi'), findsOneWidget);
+        expect(find.text('2075 / 2165 kcal'), findsOneWidget);
+
+        final baseGaugeRect = tester.getRect(gaugeFinder);
+        final basePlateWidth = tester.getSize(plateFinder).width;
+        final basePillWidth = tester.getSize(pillFinder).width;
+
+        expect(basePillWidth, kHouseholdSharePillWidth);
+        expect(basePlateWidth, kFoodLoggerPlateButtonWidth);
+        // Under Flutter's wide square Ahem test font ('21:00' = 60 px vs ~33 px on device),
+        // the gauge still keeps > 60 px on a 360 px screen (~93 px on real 360 px devices).
+        expect(baseGaugeRect.width, greaterThanOrEqualTo(60.0));
+
+        // 1) Switch Moi -> Foyer: ZERO horizontal layout shift
+        await tester.tap(find.text('Moi'));
+        await tester.pumpAndSettle();
+        expect(find.text('Foyer'), findsOneWidget);
+        expect(tester.getSize(pillFinder).width, kHouseholdSharePillWidth);
+        expect(tester.getRect(gaugeFinder), baseGaugeRect);
+
+        // 2) Add 1 item to plate: floating badge '1' appears, plate width & gauge rect stay identical
+        container
+            .read(foodBasketProvider.notifier)
+            .addFood(_sampleFood(), quantityG: 100);
+        await tester.pumpAndSettle();
+        expect(find.text('1'), findsOneWidget);
+        expect(tester.getSize(plateFinder).width, kFoodLoggerPlateButtonWidth);
+        expect(tester.getRect(gaugeFinder), baseGaugeRect);
+
+        // 3) Add 14 more items (total 15): floating badge '15' appears, ZERO layout shift!
+        for (var i = 0; i < 14; i++) {
+          container
+              .read(foodBasketProvider.notifier)
+              .addFood(_sampleFood(), quantityG: 50);
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('15'), findsOneWidget);
+        expect(tester.getSize(plateFinder).width, kFoodLoggerPlateButtonWidth);
+        expect(tester.getRect(gaugeFinder), baseGaugeRect);
+      },
+    );
   });
 
   group('QuantityBottomSheet household toggle & auto-reset', () {
@@ -259,7 +375,8 @@ void main() {
         expect(find.text('Moi'), findsOneWidget);
         await tester.tap(find.text('Moi'));
         await tester.pumpAndSettle();
-        expect(find.text('Foyer (+ Éloïse)'), findsOneWidget);
+        expect(find.text('Foyer'), findsOneWidget);
+        expect(find.textContaining('Éloïse'), findsNothing);
 
         await tester.tap(find.text('Logger seul'));
         await tester.pumpAndSettle();
@@ -272,7 +389,7 @@ void main() {
         await tester.tap(find.text('OPEN_SHEET'));
         await tester.pumpAndSettle();
         expect(find.text('Moi'), findsOneWidget);
-        expect(find.text('Foyer (+ Éloïse)'), findsNothing);
+        expect(find.text('Foyer'), findsNothing);
       },
     );
   });

@@ -1056,194 +1056,15 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Top dynamic header pills
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-                child: Row(
-                  children: [
-                    // Close X pill
-                    _HeaderPillButton(
-                      onTap: _handleClose,
-                      child: const Icon(
-                        LucideIcons.x,
-                        size: 18,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    // Hour selector pill
-                    _HeaderPillButton(
-                      onTap: () => _pickTargetHour(basket.targetHour),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            LucideIcons.clock,
-                            size: 14,
-                            color: AppColors.textSecondary,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            '${basket.targetHour.toString().padLeft(2, '0')}:00',
-                            style: AppTheme.numericStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (ref.watch(profileProvider).valueOrNull
-                            ?.canShareWithHousehold ??
-                        false) ...[
-                      const SizedBox(width: 6),
-                      HouseholdSharePill(
-                        compact: true,
-                        shareWithHousehold: basket.shareWithHousehold,
-                        onChanged: (val) => ref
-                            .read(foodBasketProvider.notifier)
-                            .setShareWithHousehold(val),
-                      ),
-                    ],
-                    const SizedBox(width: 8),
-                    // Live Calorie Gauge pill (isolated with .select)
-                    Expanded(
-                      child: Consumer(
-                        builder: (context, ref, _) {
-                          final basketKcal = ref.watch(
-                            foodBasketProvider.select((b) => b.totalKcal),
-                          );
-                          final basketCount = ref.watch(
-                            foodBasketProvider.select((b) => b.itemCount),
-                          );
-                          final projected = _alreadyLoggedKcal + basketKcal;
-                          final safeT = _dayCalorieTarget <= 0
-                              ? 2000.0
-                              : _dayCalorieTarget;
-                          final ratio = (projected / safeT).clamp(0.0, 1.0);
-                          return Container(
-                            height: 38,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.surface,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: basketCount > 0
-                                    ? AppColors.calories.withValues(alpha: 0.65)
-                                    : Colors.white.withValues(alpha: 0.08),
-                              ),
-                            ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: AnimatedNumberText(
-                                    value: projected,
-                                    duration: const Duration(milliseconds: 350),
-                                    curve: Curves.easeOutCubic,
-                                    formatter: (v) =>
-                                        '${v.round()} / ${safeT.round()} kcal',
-                                    style: AppTheme.numericStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                AnimatedMacroBar(
-                                  value: ratio,
-                                  begin: null,
-                                  color: AppColors.calories,
-                                  minHeight: 3.5,
-                                  duration: const Duration(milliseconds: 350),
-                                  curve: Curves.easeOutCubic,
-                                  backgroundColor:
-                                      Colors.white.withValues(alpha: 0.08),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    // Plate / Basket toggle pill (isolated with .select)
-                    Consumer(
-                      builder: (context, ref, _) {
-                        final itemCount = ref.watch(
-                          foodBasketProvider.select((b) => b.itemCount),
-                        );
-                        final disableAnim =
-                            MediaQuery.disableAnimationsOf(context);
-                        return _HeaderPillButton(
-                          highlighted: itemCount > 0 || _basketExpanded,
-                          onTap: () => setState(
-                            () => _basketExpanded = !_basketExpanded,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                LucideIcons.utensils,
-                                size: 15,
-                                color: itemCount > 0
-                                    ? AppColors.calories
-                                    : AppColors.textSecondary,
-                              ),
-                              if (itemCount > 0) ...[
-                                const SizedBox(width: 5),
-                                AnimatedSwitcher(
-                                  duration: disableAnim
-                                      ? Duration.zero
-                                      : const Duration(milliseconds: 200),
-                                  transitionBuilder: (child, anim) =>
-                                      ScaleTransition(
-                                    scale: CurvedAnimation(
-                                      parent: anim,
-                                      curve: Curves.easeOutBack,
-                                    ),
-                                    child: child,
-                                  ),
-                                  child: Container(
-                                    key: ValueKey<int>(itemCount),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 1.5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.calories,
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      '$itemCount',
-                                      style: AppTheme.numericStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w800,
-                                        color: AppColors.background,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(width: 3),
-                              Icon(
-                                _basketExpanded
-                                    ? LucideIcons.chevronUp
-                                    : LucideIcons.chevronDown,
-                                size: 14,
-                                color: AppColors.textSecondary,
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ],
+              // Top dynamic header pills (strictly fixed widths around Expanded kcal gauge)
+              FoodLoggerHeaderBar(
+                alreadyLoggedKcal: _alreadyLoggedKcal,
+                dayCalorieTarget: _dayCalorieTarget,
+                basketExpanded: _basketExpanded,
+                onClose: _handleClose,
+                onPickTargetHour: _pickTargetHour,
+                onToggleBasketExpanded: () => setState(
+                  () => _basketExpanded = !_basketExpanded,
                 ),
               ),
 
@@ -2244,16 +2065,276 @@ class _AiEstimateActionButton extends StatelessWidget {
   }
 }
 
+/// Strictly fixed width for the Food Logger plate/basket toggle pill so the
+/// floating corner counter badge never widens the button or squeezes the kcal gauge.
+const double kFoodLoggerPlateButtonWidth = 44.0;
+
+/// Compact top header bar for [FoodLoggerSheet] with strictly fixed-width
+/// surrounding controls (`X`, hour, optional `Moi`/`Foyer` pill, and plate toggle
+/// with floating corner badge) so the middle calorie gauge keeps 100 % constant
+/// readable width regardless of household mode or basket item count.
+class FoodLoggerHeaderBar extends ConsumerWidget {
+  const FoodLoggerHeaderBar({
+    super.key,
+    required this.alreadyLoggedKcal,
+    required this.dayCalorieTarget,
+    required this.basketExpanded,
+    required this.onClose,
+    required this.onPickTargetHour,
+    required this.onToggleBasketExpanded,
+  });
+
+  final double alreadyLoggedKcal;
+  final double dayCalorieTarget;
+  final bool basketExpanded;
+  final VoidCallback onClose;
+  final ValueChanged<int> onPickTargetHour;
+  final VoidCallback onToggleBasketExpanded;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final targetHour = ref.watch(
+      foodBasketProvider.select((b) => b.targetHour),
+    );
+    final shareWithHousehold = ref.watch(
+      foodBasketProvider.select((b) => b.shareWithHousehold),
+    );
+    final canShareHousehold =
+        ref.watch(profileProvider).valueOrNull?.canShareWithHousehold ?? false;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 14, 10, 8),
+      child: Row(
+        children: [
+          // Close X pill (fixed 38 x 38 circle)
+          _HeaderPillButton(
+            width: 38,
+            padding: EdgeInsets.zero,
+            onTap: onClose,
+            child: const Icon(
+              LucideIcons.x,
+              size: 17,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(width: 6),
+          // Hour selector pill (compact horizontal padding)
+          _HeaderPillButton(
+            padding: const EdgeInsets.symmetric(horizontal: 7),
+            onTap: () => onPickTargetHour(targetHour),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  LucideIcons.clock,
+                  size: 13.5,
+                  color: AppColors.textSecondary,
+                ),
+                const SizedBox(width: 3.5),
+                Text(
+                  '${targetHour.toString().padLeft(2, '0')}:00',
+                  style: AppTheme.numericStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (canShareHousehold) ...[
+            const SizedBox(width: 6),
+            HouseholdSharePill(
+              compact: true,
+              shareWithHousehold: shareWithHousehold,
+              onChanged: (val) => ref
+                  .read(foodBasketProvider.notifier)
+                  .setShareWithHousehold(val),
+            ),
+          ],
+          const SizedBox(width: 6),
+          // Live Calorie Gauge pill (isolated with .select, gets max readable width)
+          Expanded(
+            child: Consumer(
+              builder: (context, ref, _) {
+                final basketKcal = ref.watch(
+                  foodBasketProvider.select((b) => b.totalKcal),
+                );
+                final basketCount = ref.watch(
+                  foodBasketProvider.select((b) => b.itemCount),
+                );
+                final projected = alreadyLoggedKcal + basketKcal;
+                final safeT =
+                    dayCalorieTarget <= 0 ? 2000.0 : dayCalorieTarget;
+                final ratio = (projected / safeT).clamp(0.0, 1.0);
+                return Container(
+                  key: const ValueKey<String>('food_logger_calorie_gauge'),
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: basketCount > 0
+                          ? AppColors.calories.withValues(alpha: 0.65)
+                          : Colors.white.withValues(alpha: 0.08),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: AnimatedNumberText(
+                          value: projected,
+                          duration: const Duration(milliseconds: 350),
+                          curve: Curves.easeOutCubic,
+                          formatter: (v) =>
+                              '${v.round()} / ${safeT.round()} kcal',
+                          style: AppTheme.numericStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      AnimatedMacroBar(
+                        value: ratio,
+                        begin: null,
+                        color: AppColors.calories,
+                        minHeight: 3.5,
+                        duration: const Duration(milliseconds: 350),
+                        curve: Curves.easeOutCubic,
+                        backgroundColor: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(width: 6),
+          // Fixed-width Plate / Basket toggle pill with floating corner counter badge
+          Consumer(
+            builder: (context, ref, _) {
+              final itemCount = ref.watch(
+                foodBasketProvider.select((b) => b.itemCount),
+              );
+              final disableAnim = MediaQuery.disableAnimationsOf(context);
+              return SizedBox(
+                key: const ValueKey<String>('food_logger_plate_button'),
+                width: kFoodLoggerPlateButtonWidth,
+                height: 38,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    _HeaderPillButton(
+                      width: kFoodLoggerPlateButtonWidth,
+                      padding: EdgeInsets.zero,
+                      highlighted: itemCount > 0 || basketExpanded,
+                      onTap: onToggleBasketExpanded,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            LucideIcons.utensils,
+                            size: 15,
+                            color: itemCount > 0
+                                ? AppColors.calories
+                                : AppColors.textSecondary,
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            basketExpanded
+                                ? LucideIcons.chevronUp
+                                : LucideIcons.chevronDown,
+                            size: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      top: -5,
+                      right: -4,
+                      child: IgnorePointer(
+                        child: AnimatedSwitcher(
+                          duration: disableAnim
+                              ? Duration.zero
+                              : const Duration(milliseconds: 180),
+                          switchInCurve: Curves.easeOutBack,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, anim) => ScaleTransition(
+                            scale: anim,
+                            child: FadeTransition(
+                              opacity: anim,
+                              child: child,
+                            ),
+                          ),
+                          child: itemCount > 0
+                              ? Container(
+                                  key: ValueKey<int>(itemCount),
+                                  constraints: const BoxConstraints(
+                                    minWidth: 18,
+                                    minHeight: 18,
+                                  ),
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: itemCount >= 10 ? 5 : 4,
+                                  ),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF4ADE80),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: AppColors.background,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '$itemCount',
+                                    textAlign: TextAlign.center,
+                                    style: AppTheme.numericStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: const Color(0xFF0B0D13),
+                                    ).copyWith(height: 1.0),
+                                  ),
+                                )
+                              : const SizedBox.shrink(
+                                  key: ValueKey<String>('plate_badge_hidden'),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _HeaderPillButton extends StatelessWidget {
   const _HeaderPillButton({
     required this.child,
     required this.onTap,
     this.highlighted = false,
+    this.width,
+    this.padding = const EdgeInsets.symmetric(horizontal: 11),
   });
 
   final Widget child;
   final VoidCallback onTap;
   final bool highlighted;
+  final double? width;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
@@ -2262,8 +2343,9 @@ class _HeaderPillButton extends StatelessWidget {
       scale: 0.95,
       borderRadius: BorderRadius.circular(999),
       child: Container(
+        width: width,
         height: 38,
-        padding: const EdgeInsets.symmetric(horizontal: 11),
+        padding: padding,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: AppColors.surface,

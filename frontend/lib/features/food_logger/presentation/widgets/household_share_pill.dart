@@ -37,7 +37,10 @@ String formatHouseholdCopiedMessage(
   return 'Copié pour $target';
 }
 
-/// Discrete OLED toggle pill `👤 Moi` ↔ `👥 Foyer (+ Nom)` placed beside Date/Time selectors.
+/// Fixed compact pill width ensuring zero horizontal layout shift between `Moi` and `Foyer`.
+const double kHouseholdSharePillWidth = 76.0;
+
+/// Discrete fixed-width OLED toggle pill `👤 Moi` ↔ `👥 Foyer` placed beside Date/Time selectors.
 ///
 /// Renders nothing (`SizedBox.shrink()`) when the user is solo (`householdMembersCount <= 1`).
 class HouseholdSharePill extends ConsumerWidget {
@@ -56,22 +59,6 @@ class HouseholdSharePill extends ConsumerWidget {
   final int? membersCountOverride;
   final List<HouseholdMemberModel>? otherMembersOverride;
 
-  String _activeLabel(List<HouseholdMemberModel> others) {
-    if (others.isEmpty) return 'Foyer';
-    if (others.length == 1) {
-      final first = others.first.shortName;
-      return compact ? 'Foyer (+$first)' : 'Foyer (+ $first)';
-    }
-    if (compact) {
-      return 'Foyer (+${others.length})';
-    }
-    final names = others.map((m) => m.shortName).toList();
-    if (names.length == 2) {
-      return 'Foyer (+ ${names[0]}, ${names[1]})';
-    }
-    return 'Foyer (+ ${others.length})';
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = membersCountOverride == null
@@ -86,16 +73,23 @@ class HouseholdSharePill extends ConsumerWidget {
     final others = otherMembersOverride ??
         (profile?.otherHouseholdMembers ?? const <HouseholdMemberModel>[]);
     final disableAnim = MediaQuery.disableAnimationsOf(context);
-    final label = shareWithHousehold ? _activeLabel(others) : 'Moi';
+    final label = shareWithHousehold ? 'Foyer' : 'Moi';
+    final peerNames = formatHouseholdNamesList(
+      others
+          .map((m) => m.displayName.isNotEmpty ? m.displayName : m.username)
+          .toList(),
+    );
 
     return Tooltip(
       message: shareWithHousehold
-          ? 'Partagé avec ${formatHouseholdNamesList(others.map((m) => m.displayName).toList())}'
-          : 'Pour moi uniquement (appuyer pour partager au foyer)',
+          ? 'Partagé avec $peerNames'
+          : 'Pour moi uniquement (appuyer pour partager avec $peerNames)',
       child: Semantics(
         button: true,
         toggled: shareWithHousehold,
-        label: shareWithHousehold ? 'Partage foyer activé : $label' : 'Pour moi uniquement',
+        label: shareWithHousehold
+            ? 'Partage foyer activé ($peerNames)'
+            : 'Pour moi uniquement',
         child: PressableScale(
           onTap: () {
             HapticFeedback.selectionClick();
@@ -104,55 +98,59 @@ class HouseholdSharePill extends ConsumerWidget {
           scale: 0.94,
           haptic: false,
           borderRadius: BorderRadius.circular(999),
-          child: AnimatedContainer(
-            duration: disableAnim
-                ? Duration.zero
-                : const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
+          child: SizedBox(
+            width: kHouseholdSharePillWidth,
             height: compact ? 38 : 34,
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 10 : 11,
-            ),
-            decoration: BoxDecoration(
-              color: shareWithHousehold
-                  ? AppColors.calories.withValues(alpha: 0.16)
-                  : AppColors.surface,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
+            child: AnimatedContainer(
+              duration: disableAnim
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              decoration: BoxDecoration(
                 color: shareWithHousehold
-                    ? AppColors.calories.withValues(alpha: 0.58)
-                    : Colors.white.withValues(alpha: 0.10),
-                width: 1,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  shareWithHousehold
-                      ? Icons.groups_rounded
-                      : Icons.person_outline_rounded,
-                  size: compact ? 15 : 15.5,
+                    ? AppColors.calories.withValues(alpha: 0.16)
+                    : AppColors.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
                   color: shareWithHousehold
-                      ? AppColors.calories
-                      : AppColors.textSecondary,
+                      ? AppColors.calories.withValues(alpha: 0.58)
+                      : Colors.white.withValues(alpha: 0.10),
+                  width: 1,
                 ),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compact ? 12 : 12.5,
-                      fontWeight: FontWeight.w700,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      shareWithHousehold
+                          ? Icons.groups_rounded
+                          : Icons.person_outline_rounded,
+                      size: 14,
                       color: shareWithHousehold
                           ? AppColors.calories
-                          : AppColors.textPrimary,
+                          : AppColors.textSecondary,
                     ),
-                  ),
+                    const SizedBox(width: 4),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: shareWithHousehold
+                            ? AppColors.calories
+                            : AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
