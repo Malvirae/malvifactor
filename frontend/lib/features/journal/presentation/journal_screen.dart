@@ -2967,6 +2967,32 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
   Future<void> _copyToHousehold() async {
     if (_isSharing || _isSaving) return;
     HapticFeedback.lightImpact();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Copier vers le foyer ?'),
+        content: Text(
+          'Copier « ${widget.item.displayName} » vers le foyer pour ce créneau ?',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.group_add_outlined, size: 16),
+            label: const Text('Copier'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     setState(() => _isSharing = true);
     try {
       final result = await ref
@@ -3039,6 +3065,7 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 FoodCategoryAvatar(
                   name: item.displayName,
@@ -3057,6 +3084,8 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
                           Expanded(
                             child: Text(
                               item.displayName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w700,
@@ -3102,6 +3131,60 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
                     ],
                   ),
                 ),
+                if (canShareHousehold) ...[
+                  const SizedBox(width: 10),
+                  Tooltip(
+                    message: 'Copier vers le foyer',
+                    child: Semantics(
+                      button: true,
+                      label: 'Copier vers le foyer',
+                      child: Opacity(
+                        opacity: _isSaving ? 0.5 : 1.0,
+                        child: PressableScale(
+                          onTap: () {
+                            if (!_isSharing && !_isSaving) {
+                              _copyToHousehold();
+                            }
+                          },
+                          scale: 0.90,
+                          haptic: false,
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            key: const ValueKey<String>(
+                              'journal_edit_share_household_button',
+                            ),
+                            width: 36,
+                            height: 36,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.11),
+                                width: 0.9,
+                              ),
+                            ),
+                            child: _isSharing
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: AppColors.calories,
+                                    ),
+                                  )
+                                : Icon(
+                                    Icons.group_add_outlined,
+                                    size: 18,
+                                    color: AppColors.calories
+                                        .withValues(alpha: 0.88),
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 8),
@@ -3245,40 +3328,6 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
                     )
                   : const Text('Mettre à jour'),
             ),
-            if (canShareHousehold) ...[
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: _isSharing || _isSaving ? null : _copyToHousehold,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(44),
-                  foregroundColor: AppColors.textPrimary,
-                  side: BorderSide(
-                    color: Colors.white.withValues(alpha: 0.12),
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                icon: _isSharing
-                    ? const SizedBox(
-                        width: 15,
-                        height: 15,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppColors.calories,
-                        ),
-                      )
-                    : Icon(
-                        Icons.group_add_outlined,
-                        size: 17,
-                        color: AppColors.calories.withValues(alpha: 0.90),
-                      ),
-                label: const Text(
-                  'Copier vers le foyer',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
           ],
         ),
       ),

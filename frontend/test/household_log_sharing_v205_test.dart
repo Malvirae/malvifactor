@@ -451,11 +451,13 @@ void main() {
     );
 
     testWidgets(
-      'JournalEditLogSheet hides Copier vers le foyer for solo user and wires it for household',
+      'JournalEditLogSheet moves household copy to 36x36 header icon with confirmation dialog across classic, recipe and free logs',
       (tester) async {
         final fakeJournalRepo = _RecordingJournalRepository();
+        const headerBtnKey =
+            ValueKey<String>('journal_edit_share_household_button');
 
-        // 1) Solo user -> button hidden
+        // 1) Solo user -> header icon & bottom button both absent
         await tester.pumpWidget(
           ProviderScope(
             key: UniqueKey(),
@@ -478,9 +480,12 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        expect(find.byKey(headerBtnKey), findsNothing);
+        expect(find.byIcon(Icons.group_add_outlined), findsNothing);
         expect(find.text('Copier vers le foyer'), findsNothing);
 
-        // 2) Household user -> button shown and triggers shareLogWithHousehold
+        // 2) Household user (classic food) -> 36x36 header icon, NO bottom full-width button,
+        //    confirmation dialog Annuler/Copier before calling API
         await tester.pumpWidget(
           ProviderScope(
             key: UniqueKey(),
@@ -506,21 +511,139 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final scrollable = find.byWidgetPredicate(
-          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        expect(find.text('Copier vers le foyer'), findsNothing);
+        expect(find.byKey(headerBtnKey), findsOneWidget);
+        expect(tester.getSize(find.byKey(headerBtnKey)), const Size(36, 36));
+        final tooltip = tester.widget<Tooltip>(
+          find.ancestor(
+            of: find.byKey(headerBtnKey),
+            matching: find.byType(Tooltip),
+          ),
         );
-        await tester.scrollUntilVisible(
-          find.text('Copier vers le foyer'),
-          200,
-          scrollable: scrollable.first,
-        );
-        await tester.pumpAndSettle();
+        expect(tooltip.message, 'Copier vers le foyer');
 
-        await tester.tap(find.text('Copier vers le foyer'));
+        // Tap header icon -> confirmation dialog appears -> Annuler does NOT call API
+        await tester.tap(find.byKey(headerBtnKey));
+        await tester.pumpAndSettle();
+        expect(find.text('Copier vers le foyer ?'), findsOneWidget);
+        expect(
+          find.text(
+            'Copier « Poulet grillé » vers le foyer pour ce créneau ?',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Annuler'));
+        await tester.pumpAndSettle();
+        expect(fakeJournalRepo.sharedLogIds, isEmpty);
+
+        // Tap header icon again -> Copier calls API & shows SnackBar
+        await tester.tap(find.byKey(headerBtnKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Copier'));
         await tester.pumpAndSettle();
 
         expect(fakeJournalRepo.sharedLogIds, ['log-123']);
         expect(find.text('Copié pour Éloïse'), findsOneWidget);
+
+        // 3) Very long recipe title on narrow 360 px viewport -> header icon stays inside viewport
+        const longRecipe = FoodLogItemModel(
+          id: 'log-recipe-long',
+          loggedDate: '2026-12-02',
+          loggedTime: '19:30:00',
+          recipeId: 'recipe-42',
+          displayName:
+              'Gratin dauphinois maison ultra fondant aux pommes de terre bio et crème légère',
+          source: 'recipe',
+          quantityG: 300,
+          recipeTotalWeightG: 1200,
+          recipeServings: 4,
+          recipeServingWeightG: 300,
+          kcal: 420,
+          proteinG: 16,
+          fatG: 18,
+          carbsG: 48,
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              journalRepositoryProvider.overrideWithValue(fakeJournalRepo),
+              profileProvider.overrideWith(
+                (ref) => ProfileNotifier(
+                  ref,
+                  ProfileRepository(Dio()),
+                  autoLoad: false,
+                )..setProfile(
+                    _profile(membersCount: 2, others: const [_eloise]),
+                  ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: MediaQuery(
+                data: const MediaQueryData(size: Size(360, 800)),
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 360,
+                    child: JournalEditLogSheet(item: longRecipe),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(headerBtnKey), findsOneWidget);
+        final recipeBtnRect = tester.getRect(find.byKey(headerBtnKey));
+        expect(recipeBtnRect.width, 36.0);
+        expect(recipeBtnRect.right, lessThanOrEqualTo(360.0));
+
+        // 4) Free add log -> header icon also present & functional
+        const freeLog = FoodLogItemModel(
+          id: 'log-free-9',
+          loggedDate: '2026-12-02',
+          loggedTime: '20:00:00',
+          displayName: 'Assiette restaurant libanais',
+          source: 'quick_add',
+          quantityG: 350,
+          kcal: 640,
+          proteinG: 38,
+          fatG: 24,
+          carbsG: 66,
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              journalRepositoryProvider.overrideWithValue(fakeJournalRepo),
+              profileProvider.overrideWith(
+                (ref) => ProfileNotifier(
+                  ref,
+                  ProfileRepository(Dio()),
+                  autoLoad: false,
+                )..setProfile(
+                    _profile(membersCount: 2, others: const [_eloise]),
+                  ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: Scaffold(
+                body: JournalEditLogSheet(item: freeLog),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(headerBtnKey), findsOneWidget);
+        expect(find.text('Copier vers le foyer'), findsNothing);
+        await tester.tap(find.byKey(headerBtnKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Copier'));
+        await tester.pumpAndSettle();
+        expect(fakeJournalRepo.sharedLogIds, ['log-123', 'log-free-9']);
       },
     );
   });
