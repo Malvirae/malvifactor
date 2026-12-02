@@ -1,8 +1,10 @@
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -18,7 +20,6 @@ import 'package:malvifactor/features/food_logger/presentation/widgets/household_
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/data/journal_repository.dart';
-import 'package:malvifactor/features/journal/presentation/widgets/swipe_to_reveal_delete_card.dart';
 import 'package:malvifactor/features/journal/providers/journal_providers.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/shared/widgets/main_shell.dart';
@@ -626,7 +627,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     FoodLogItemModel item,
   ) async {
     var servingUpdated = false;
-    final updated = await showModalBottomSheet<bool>(
+    final result = await showModalBottomSheet<Object?>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -641,7 +642,13 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       ),
     );
 
-    if (updated == true || servingUpdated) {
+    if (result == 'deleted') {
+      if (!context.mounted) return;
+      await _deleteItemWithUndo(context, item.loggedDate, item);
+      return;
+    }
+
+    if (result == true || servingUpdated) {
       ref.invalidate(journalDayByDateProvider(item.loggedDate));
       ref.invalidate(
         journalWeekLoggedDaysProvider(
@@ -1549,7 +1556,7 @@ class _MiniMacroBar extends StatelessWidget {
   }
 }
 
-class JournalHourlyTimelineList extends StatefulWidget {
+class JournalHourlyTimelineList extends StatelessWidget {
   const JournalHourlyTimelineList({
     super.key,
     this.controller,
@@ -1581,57 +1588,14 @@ class JournalHourlyTimelineList extends StatefulWidget {
   final DateTime? nowOverride;
 
   @override
-  State<JournalHourlyTimelineList> createState() =>
-      _JournalHourlyTimelineListState();
-}
-
-class _JournalHourlyTimelineListState extends State<JournalHourlyTimelineList> {
-  final ValueNotifier<String?> _openSwipeId = ValueNotifier<String?>(null);
-
-  void _closeAnyOpenSwipe() {
-    if (_openSwipeId.value != null) {
-      _openSwipeId.value = null;
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant JournalHourlyTimelineList oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.selectedDate != widget.selectedDate ||
-        oldWidget.pendingAction != widget.pendingAction) {
-      _closeAnyOpenSwipe();
-    } else if (_openSwipeId.value != null &&
-        !widget.entries.any((e) => e.id == _openSwipeId.value)) {
-      _openSwipeId.value = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _openSwipeId.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final entries = widget.entries;
-    final selectedDate = widget.selectedDate;
-    final selectedIds = widget.selectedIds;
-    final pendingAction = widget.pendingAction;
-    final canShareHousehold = widget.canShareHousehold;
-    final onAddAtHour = widget.onAddAtHour;
-    final onToggleSelect = widget.onToggleSelect;
-    final onEditItem = widget.onEditItem;
-    final onShareSlotToHousehold = widget.onShareSlotToHousehold;
-    final onDeleteItem = widget.onDeleteItem;
-
     final grouped = <int, List<FoodLogItemModel>>{};
     for (final item in entries) {
       final hour = int.tryParse(item.loggedTime.split(':').first) ?? 12;
       grouped.putIfAbsent(hour, () => []).add(item);
     }
 
-    final now = widget.nowOverride ?? DateTime.now();
+    final now = nowOverride ?? DateTime.now();
     final isToday =
         normalizeJournalDate(selectedDate) == normalizeJournalDate(now);
     final currentHour = isToday ? now.hour : null;
@@ -1643,15 +1607,9 @@ class _JournalHourlyTimelineListState extends State<JournalHourlyTimelineList> {
     };
     final hours = hoursSet.toList()..sort();
 
-    return NotificationListener<ScrollStartNotification>(
-      onNotification: (notification) {
-        if (notification.metrics.axis == Axis.vertical) {
-          _closeAnyOpenSwipe();
-        }
-        return false;
-      },
+    return SlidableAutoCloseBehavior(
       child: ListView.builder(
-        controller: widget.controller,
+        controller: controller,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           10,
@@ -1866,7 +1824,7 @@ class _JournalHourlyTimelineListState extends State<JournalHourlyTimelineList> {
                               label: 'Copier ce repas vers le foyer',
                               child: PressableScale(
                                 onTap: () =>
-                                    onShareSlotToHousehold(hour, hourEntries),
+                                    onShareSlotToHousehold!(hour, hourEntries),
                                 scale: 0.90,
                                 haptic: true,
                                 borderRadius: BorderRadius.circular(8),
@@ -1972,20 +1930,95 @@ class _JournalHourlyTimelineListState extends State<JournalHourlyTimelineList> {
                             left: 34,
                             bottom: 7,
                           ),
-                          child: SwipeToRevealDeleteCard(
-                            key: ValueKey<String>('swipe_${item.id}'),
-                            itemId: item.id,
-                            openItemIdNotifier: _openSwipeId,
-                            onDelete: () => onDeleteItem(item),
-                            child: PressableScale(
-                              onTap: () {
-                                _closeAnyOpenSwipe();
-                                onToggleSelect(item);
-                              },
-                              scale: 0.97,
-                              haptic: true,
-                              borderRadius: BorderRadius.circular(12),
-                              child: AnimatedContainer(
+                          child: Slidable(
+                            key: ValueKey<String>(item.id),
+                            groupTag: 'journal_logs',
+                            closeOnScroll: true,
+                            dragStartBehavior: DragStartBehavior.down,
+                            onActionPaneChanged: (type) {
+                              if (type == ActionPaneType.end) {
+                                HapticFeedback.selectionClick();
+                              }
+                            },
+                            endActionPane: ActionPane(
+                              motion: const DrawerMotion(),
+                              extentRatio: 0.26,
+                              dragDismissible: false,
+                              children: [
+                                CustomSlidableAction(
+                                  key: ValueKey<String>(
+                                    'journal_slidable_delete_${item.id}',
+                                  ),
+                                  onPressed: (_) {
+                                    HapticFeedback.mediumImpact();
+                                    onDeleteItem(item);
+                                  },
+                                  backgroundColor: Colors.transparent,
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF5C151B),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: const Color(0xFFEF4444)
+                                            .withValues(alpha: 0.48),
+                                        width: 1.0,
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: const FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 4,
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Icon(
+                                              Icons.delete_outline,
+                                              size: 19,
+                                              color: Color(0xFFFCA5A5),
+                                            ),
+                                            SizedBox(height: 2),
+                                            Text(
+                                              'Supprimer',
+                                              maxLines: 1,
+                                              softWrap: false,
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFFFEE2E2),
+                                                letterSpacing: 0.1,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            child: Builder(
+                              builder: (slidableCtx) => PressableScale(
+                                onTap: () {
+                                  final slidable = Slidable.of(slidableCtx);
+                                  if (slidable != null &&
+                                      slidable.actionPaneType.value !=
+                                          ActionPaneType.none) {
+                                    slidable.close();
+                                    return;
+                                  }
+                                  onToggleSelect(item);
+                                },
+                                scale: 0.97,
+                                haptic: true,
+                                borderRadius: BorderRadius.circular(12),
+                                child: AnimatedContainer(
                                   duration:
                                       MediaQuery.disableAnimationsOf(context)
                                           ? Duration.zero
@@ -2206,7 +2239,15 @@ class _JournalHourlyTimelineListState extends State<JournalHourlyTimelineList> {
                                               const SizedBox(width: 8),
                                               PressableScale(
                                                 onTap: () {
-                                                  _closeAnyOpenSwipe();
+                                                  final slidable =
+                                                      Slidable.of(slidableCtx);
+                                                  if (slidable != null &&
+                                                      slidable.actionPaneType
+                                                              .value !=
+                                                          ActionPaneType.none) {
+                                                    slidable.close();
+                                                    return;
+                                                  }
                                                   onEditItem(item);
                                                 },
                                                 scale: 0.90,
@@ -2239,7 +2280,8 @@ class _JournalHourlyTimelineListState extends State<JournalHourlyTimelineList> {
                                 ),
                               ),
                             ),
-                          );
+                          ),
+                        );
                       },
                     ),
                 ],
@@ -2846,10 +2888,12 @@ class JournalEditLogSheet extends ConsumerStatefulWidget {
     super.key,
     required this.item,
     this.onServingUpdated,
+    this.onDeleteConfirmed,
   });
 
   final FoodLogItemModel item;
   final VoidCallback? onServingUpdated;
+  final VoidCallback? onDeleteConfirmed;
 
   @override
   ConsumerState<JournalEditLogSheet> createState() =>
@@ -3139,6 +3183,45 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
     }
   }
 
+  Future<void> _confirmAndDelete() async {
+    if (_isSaving || _isSharing) return;
+    HapticFeedback.lightImpact();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Supprimer du journal ?'),
+        content: Text(
+          'Supprimer « ${widget.item.displayName} » du journal ?',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.delete_outline, size: 16),
+            label: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    widget.onDeleteConfirmed?.call();
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop('deleted');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
@@ -3253,7 +3336,7 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
                   ),
                 ),
                 if (canShareHousehold) ...[
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Tooltip(
                     message: 'Copier vers le foyer',
                     child: Semantics(
@@ -3306,6 +3389,49 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
                     ),
                   ),
                 ],
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: 'Supprimer',
+                  child: Semantics(
+                    button: true,
+                    label: 'Supprimer',
+                    child: Opacity(
+                      opacity: (_isSaving || _isSharing) ? 0.5 : 1.0,
+                      child: PressableScale(
+                        onTap: () {
+                          if (!_isSaving && !_isSharing) {
+                            _confirmAndDelete();
+                          }
+                        },
+                        scale: 0.90,
+                        haptic: false,
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          key: const ValueKey<String>(
+                            'journal_edit_delete_button',
+                          ),
+                          width: 36,
+                          height: 36,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: const Color(0xFFEF4444)
+                                  .withValues(alpha: 0.28),
+                              width: 0.9,
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.delete_outline,
+                            size: 18,
+                            color: Color(0xFFF87171),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 8),

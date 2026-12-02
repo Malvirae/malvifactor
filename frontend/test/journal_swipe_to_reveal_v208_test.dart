@@ -1,13 +1,13 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/journal/data/journal_repository.dart';
 import 'package:malvifactor/features/journal/presentation/journal_screen.dart';
-import 'package:malvifactor/features/journal/presentation/widgets/swipe_to_reveal_delete_card.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 
@@ -187,7 +187,8 @@ void main() {
         'share_with_household': false,
       });
 
-      final freeWeightedPayload = buildRestoreLogPayload(_freeLog(quantityG: 250));
+      final freeWeightedPayload =
+          buildRestoreLogPayload(_freeLog(quantityG: 250));
       expect(freeWeightedPayload, {
         'logged_date': '2026-12-02',
         'logged_time': '19:45:00',
@@ -200,7 +201,8 @@ void main() {
         'share_with_household': false,
       });
 
-      final freeNoWeightPayload = buildRestoreLogPayload(_freeLog(quantityG: 0));
+      final freeNoWeightPayload =
+          buildRestoreLogPayload(_freeLog(quantityG: 0));
       expect(freeNoWeightPayload.containsKey('quantity_g'), isFalse);
       expect(freeNoWeightPayload['share_with_household'], isFalse);
 
@@ -211,9 +213,9 @@ void main() {
     });
   });
 
-  group('SwipeToRevealDeleteCard — iOS-style zero auto-delete', () {
+  group('flutter_slidable Swipe-to-Reveal in JournalHourlyTimelineList', () {
     testWidgets(
-      'never auto-deletes on swipe or hard fling, deletes only on Supprimer tap, and supports right-swipe close',
+      'drag(-200, 0) reveals Supprimer without auto-deleting, enforces single open row, and deletes strictly on tap',
       (tester) async {
         final deleted = <String>[];
         final toggled = <String>[];
@@ -248,115 +250,58 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // No Dismissible remains in the Journal timeline.
         expect(find.byType(Dismissible), findsNothing);
-        expect(find.byType(SwipeToRevealDeleteCard), findsNWidgets(2));
-        expect(find.text('Supprimer'), findsNothing);
+        expect(find.byType(SlidableAutoCloseBehavior), findsOneWidget);
+        expect(find.byType(Slidable), findsNWidgets(2));
 
-        // 1) Diagonal vertical scroll must NOT open the swipe row.
-        await tester.drag(
-          find.text('Cookie Té Salé'),
-          const Offset(-18, -65),
-        );
+        // 1) Drag first Slidable by (-200, 0): MUST NOT auto-delete; MUST reveal Supprimer.
+        await tester.drag(find.byType(Slidable).first, const Offset(-200, 0));
         await tester.pumpAndSettle();
-        expect(find.text('Supprimer'), findsNothing);
-        expect(deleted, isEmpty);
 
-        // 2) Extreme hard fling to the left edge must NEVER auto-delete — settles on ~88 px.
+        expect(deleted, isEmpty);
+        expect(find.text('Supprimer'), findsOneWidget);
+        expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+
+        // 2) Dragging even harder (-320, 0 fling) MUST STILL NOT auto-delete.
         await tester.fling(
-          find.text('Cookie Té Salé'),
+          find.byType(Slidable).first,
           const Offset(-320, 0),
           2000,
         );
         await tester.pumpAndSettle();
-
         expect(deleted, isEmpty);
-        expect(
-          find.byKey(const ValueKey<String>('journal_swipe_delete_btn_log-1')),
-          findsOneWidget,
-        );
-        expect(find.byIcon(Icons.delete_outline), findsOneWidget);
         expect(find.text('Supprimer'), findsOneWidget);
 
-        final fgTransform = tester.widget<Transform>(
-          find.byKey(const ValueKey<String>('journal_swipe_fg_log-1')),
-        );
-        expect(
-          fgTransform.transform.getTranslation().x,
-          closeTo(-kJournalSwipeRevealActionWidth, 0.5),
-        );
-
-        // 3) Opening row 2 automatically closes row 1 (single open row at a time).
-        await tester.drag(find.text('Yaourt Grec'), const Offset(-110, 0));
+        // 3) Opening second row automatically closes first row (SlidableAutoCloseBehavior).
+        await tester.drag(find.byType(Slidable).at(1), const Offset(-200, 0));
         await tester.pumpAndSettle();
         expect(
-          find.byKey(const ValueKey<String>('journal_swipe_delete_btn_log-1')),
-          findsNothing,
-        );
-        expect(
-          find.byKey(const ValueKey<String>('journal_swipe_delete_btn_log-2')),
+          find.byKey(const ValueKey<String>('journal_slidable_delete_log-2')),
           findsOneWidget,
         );
+        expect(find.text('Supprimer'), findsOneWidget);
 
-        // 4) Tapping the open foreground card closes it without toggling selection.
-        await tester.tap(
-          find.byKey(
-            const ValueKey<String>('journal_swipe_close_overlay_log-2'),
-          ),
-        );
+        // 4) Tapping the visible part of the open foreground card closes it without toggling selection.
+        await tester.tap(find.byType(Slidable).at(1));
         await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey<String>('journal_swipe_delete_btn_log-2')),
-          findsNothing,
-        );
         expect(toggled, isEmpty);
+        expect(find.text('Supprimer'), findsNothing);
 
-        // 5) Re-open row 1, then swipe right to close cleanly.
-        await tester.drag(find.text('Cookie Té Salé'), const Offset(-110, 0));
+        // 5) Re-open row 1 and explicitly tap Supprimer -> invokes delete callback.
+        await tester.drag(find.byType(Slidable).first, const Offset(-200, 0));
         await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey<String>('journal_swipe_delete_btn_log-1')),
-          findsOneWidget,
-        );
-        await tester.drag(find.text('Cookie Té Salé'), const Offset(110, 0));
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey<String>('journal_swipe_delete_btn_log-1')),
-          findsNothing,
-        );
-
-        // 6) Re-open row 1, then vertical scroll closes it automatically.
-        await tester.drag(find.text('Cookie Té Salé'), const Offset(-110, 0));
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey<String>('journal_swipe_delete_btn_log-1')),
-          findsOneWidget,
-        );
-        await tester.drag(find.byType(ListView), const Offset(0, -140));
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey<String>('journal_swipe_delete_btn_log-1')),
-          findsNothing,
-        );
-        // Scroll back to top so row 1 is visible again.
-        await tester.drag(find.byType(ListView), const Offset(0, 140));
-        await tester.pumpAndSettle();
-
-        // 7) Explicit tap on revealed Supprimer triggers deletion.
-        await tester.drag(find.text('Cookie Té Salé'), const Offset(-110, 0));
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const ValueKey<String>('journal_swipe_delete_btn_log-1')),
-        );
+        expect(deleted, isEmpty);
+        await tester.tap(find.text('Supprimer'));
         await tester.pumpAndSettle();
         expect(deleted, ['log-1']);
       },
     );
   });
 
-  group('JournalScreen — 6s dark Undo SnackBar restores identical entry', () {
+  group('JournalScreen — Slidable inside PageView & Edit Sheet delete fallback',
+      () {
     testWidgets(
-      'deleting via revealed Supprimer shows 6s Undo SnackBar and Annuler recreates exact log',
+      'Slidable drag works inside JournalScreen PageView, deletes on Supprimer tap, and Undo restores exact log',
       (tester) async {
         final today = normalizeJournalDate(DateTime.now());
         final todayKey = journalDateKey(today);
@@ -407,7 +352,6 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Scroll to 08:00 if auto-scroll moved to current hour later in the day.
         final scrollable = find.byWidgetPredicate(
           (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
         );
@@ -419,17 +363,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Cookie Té Salé'), findsOneWidget);
 
-        // Reveal Supprimer via swipe left -> NOT deleted yet.
-        await tester.drag(find.text('Cookie Té Salé'), const Offset(-120, 0));
+        // Drag Slidable left inside real PageView -> NOT auto-deleted, Supprimer visible!
+        await tester.drag(find.byType(Slidable), const Offset(-200, 0));
         await tester.pumpAndSettle();
         expect(fakeJournal.deletedIds, isEmpty);
+        expect(find.text('Supprimer'), findsOneWidget);
 
-        // Tap Supprimer -> deleted + dark 6-second Undo SnackBar shown.
-        await tester.tap(
-          find.byKey(
-            const ValueKey<String>('journal_swipe_delete_btn_log-cookie-undo'),
-          ),
-        );
+        // Tap Supprimer -> deletes + shows dark 6s Undo SnackBar.
+        await tester.tap(find.text('Supprimer'));
         await tester.pumpAndSettle();
 
         expect(fakeJournal.deletedIds, ['log-cookie-undo']);
@@ -455,6 +396,118 @@ void main() {
           'quantity_g': 100.0,
           'share_with_household': false,
         });
+        expect(find.text('Cookie Té Salé'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'JournalEditLogSheet header trash icon asks confirmation, closes sheet, deletes log and shows 6s Undo SnackBar',
+      (tester) async {
+        final today = normalizeJournalDate(DateTime.now());
+        final todayKey = journalDateKey(today);
+        final cookie = FoodLogItemModel(
+          id: 'log-cookie-sheet-del',
+          loggedDate: todayKey,
+          loggedTime: '08:15:00',
+          foodId: 'food-cookie-1',
+          displayName: 'Cookie Té Salé',
+          source: 'openfoodfacts',
+          quantityG: 100,
+          kcal: 470,
+          proteinG: 6.5,
+          fatG: 22.0,
+          carbsG: 61.5,
+        );
+
+        final fakeDash = _InMemoryDashboardRepository({
+          todayKey: [cookie],
+        });
+        final fakeJournal = _RecordingJournalRepo(fakeDash);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              dashboardRepositoryProvider.overrideWithValue(fakeDash),
+              journalRepositoryProvider.overrideWithValue(fakeJournal),
+              profileProvider.overrideWith(
+                (ref) => ProfileNotifier(
+                  ref,
+                  ProfileRepository(Dio()),
+                  autoLoad: false,
+                ),
+              ),
+              journalDateProvider.overrideWith((ref) => today),
+            ],
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(412, 860),
+                  disableAnimations: true,
+                ),
+                child: const JournalScreen(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final scrollable = find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        );
+        await tester.scrollUntilVisible(
+          find.text('Cookie Té Salé'),
+          -200,
+          scrollable: scrollable.first,
+        );
+        await tester.pumpAndSettle();
+
+        // Open edit sheet via pencil icon.
+        await tester.tap(find.byIcon(Icons.edit));
+        await tester.pumpAndSettle();
+
+        const deleteBtnKey = ValueKey<String>('journal_edit_delete_button');
+        expect(find.byKey(deleteBtnKey), findsOneWidget);
+        expect(tester.getSize(find.byKey(deleteBtnKey)), const Size(36, 36));
+        final tooltip = tester.widget<Tooltip>(
+          find.ancestor(
+            of: find.byKey(deleteBtnKey),
+            matching: find.byType(Tooltip),
+          ),
+        );
+        expect(tooltip.message, 'Supprimer');
+
+        // Tap trash icon -> confirmation dialog -> Annuler cancels cleanly.
+        await tester.tap(find.byKey(deleteBtnKey));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Supprimer « Cookie Té Salé » du journal ?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Annuler'));
+        await tester.pumpAndSettle();
+        expect(fakeJournal.deletedIds, isEmpty);
+        expect(find.byType(JournalEditLogSheet), findsOneWidget);
+
+        // Tap trash icon again -> Supprimer closes sheet, deletes log, shows 6s Undo SnackBar.
+        await tester.tap(find.byKey(deleteBtnKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Supprimer'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(JournalEditLogSheet), findsNothing);
+        expect(fakeJournal.deletedIds, ['log-cookie-sheet-del']);
+        expect(find.text('Cookie Té Salé'), findsNothing);
+        expect(
+          find.text('Cookie Té Salé (470 kcal) supprimé'),
+          findsOneWidget,
+        );
+        expect(find.text('Annuler'), findsOneWidget);
+
+        // Tap Annuler -> restores exact entry back into Journal!
+        await tester.tap(find.text('Annuler'));
+        await tester.pumpAndSettle();
+        expect(fakeJournal.restoredPayloads.length, 1);
         expect(find.text('Cookie Té Salé'), findsOneWidget);
       },
     );
