@@ -114,6 +114,55 @@ class JournalDayByDateNotifier
       return 'Impossible de supprimer : $e';
     }
   }
+
+  /// Recreates a previously deleted food log identically via `POST /api/v1/logs`
+  /// (never re-sharing with the household) and refreshes Journal & Dashboard.
+  Future<String?> restoreDeletedLog(FoodLogItemModel snapshot) async {
+    try {
+      final restored =
+          await ref.read(journalRepositoryProvider).restoreLog(snapshot);
+      final current = state.valueOrNull;
+      if (current != null) {
+        final updatedEntries = <FoodLogItemModel>[
+          ...current.entries,
+          restored,
+        ]..sort((a, b) => a.loggedTime.compareTo(b.loggedTime));
+        final newTotals = MacroSummaryModel(
+          kcal: updatedEntries.fold<double>(0, (s, e) => s + e.kcal),
+          proteinG: updatedEntries.fold<double>(0, (s, e) => s + e.proteinG),
+          fatG: updatedEntries.fold<double>(0, (s, e) => s + e.fatG),
+          carbsG: updatedEntries.fold<double>(0, (s, e) => s + e.carbsG),
+        );
+        final newRemaining = MacroSummaryModel(
+          kcal: current.targets.kcal - newTotals.kcal,
+          proteinG: current.targets.proteinG - newTotals.proteinG,
+          fatG: current.targets.fatG - newTotals.fatG,
+          carbsG: current.targets.carbsG - newTotals.carbsG,
+        );
+        state = AsyncData(
+          DayLogsModel(
+            date: current.date,
+            entries: updatedEntries,
+            totals: newTotals,
+            targets: current.targets,
+            remaining: newRemaining,
+          ),
+        );
+      } else {
+        ref.invalidateSelf();
+      }
+      ref.invalidate(
+        journalWeekLoggedDaysProvider(
+          journalWeekKey(parseJournalDateKey(arg)),
+        ),
+      );
+      ref.invalidate(dashboardProvider);
+      return null;
+    } catch (e) {
+      ref.invalidateSelf();
+      return 'Impossible de restaurer : $e';
+    }
+  }
 }
 
 /// Family provider caching each journal day independently by `YYYY-MM-DD`.

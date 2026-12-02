@@ -18,12 +18,19 @@ import 'package:malvifactor/features/food_logger/presentation/widgets/household_
 import 'package:malvifactor/features/food_logger/presentation/widgets/recipe_portion_input.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
 import 'package:malvifactor/features/journal/data/journal_repository.dart';
+import 'package:malvifactor/features/journal/presentation/widgets/swipe_to_reveal_delete_card.dart';
 import 'package:malvifactor/features/journal/providers/journal_providers.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 import 'package:malvifactor/shared/widgets/main_shell.dart';
 import 'package:malvifactor/shared/widgets/week_date_strip.dart';
 
 export 'package:malvifactor/features/journal/providers/journal_providers.dart';
+
+/// Formats the dark 6-second Undo SnackBar label after deleting a Journal food log
+/// (e.g. `Cookie Té Salé (470 kcal) supprimé`).
+String formatDeletedLogSnackBarText(FoodLogItemModel item) {
+  return '${item.displayName} (${item.kcal.round()} kcal) supprimé';
+}
 
 enum BatchActionType { copy, move }
 
@@ -646,6 +653,87 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     }
   }
 
+  Future<void> _deleteItemWithUndo(
+    BuildContext context,
+    String pageDateKey,
+    FoodLogItemModel item,
+  ) async {
+    // Capture full entry snapshot in memory before deletion for identical Undo restoration.
+    final deletedSnapshot = item;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final container = ProviderScope.containerOf(context, listen: false);
+
+    setState(() => _selectedIds.remove(deletedSnapshot.id));
+    final error = await ref
+        .read(journalDayByDateProvider(pageDateKey).notifier)
+        .optimisticDelete(deletedSnapshot.id);
+    if (error != null) {
+      if (!context.mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(error),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    if (messenger == null) return;
+    messenger.hideCurrentSnackBar();
+    var undoTriggered = false;
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 6),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(
+          12,
+          0,
+          12,
+          kMainShellFloatingOverlayHeight + 12,
+        ),
+        backgroundColor: const Color(0xFF1E222B),
+        elevation: 8,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: Colors.white.withValues(alpha: 0.12),
+            width: 1,
+          ),
+        ),
+        content: Text(
+          formatDeletedLogSnackBarText(deletedSnapshot),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        action: SnackBarAction(
+          label: 'Annuler',
+          textColor: AppColors.calories,
+          onPressed: () async {
+            if (undoTriggered) return;
+            undoTriggered = true;
+            final restoreError = await container
+                .read(journalDayByDateProvider(pageDateKey).notifier)
+                .restoreDeletedLog(deletedSnapshot);
+            container.invalidate(foodSuggestionsProvider);
+            if (restoreError != null) {
+              messenger.showSnackBar(
+                SnackBar(
+                  content: Text(restoreError),
+                  backgroundColor: AppColors.error,
+                ),
+              );
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<DateTime>(journalDateProvider, (prev, next) {
@@ -953,23 +1041,11 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                               hour,
                               hourEntries,
                             ),
-                            onDeleteItem: (item) async {
-                              setState(() => _selectedIds.remove(item.id));
-                              final error = await ref
-                                  .read(
-                                    journalDayByDateProvider(pageDateKey)
-                                        .notifier,
-                                  )
-                                  .optimisticDelete(item.id);
-                              if (error != null && context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(error),
-                                    backgroundColor: AppColors.error,
-                                  ),
-                                );
-                              }
-                            },
+                            onDeleteItem: (item) => _deleteItemWithUndo(
+                              context,
+                              pageDateKey,
+                              item,
+                            ),
                           ),
                         ),
                       );
@@ -1473,7 +1549,7 @@ class _MiniMacroBar extends StatelessWidget {
   }
 }
 
-class JournalHourlyTimelineList extends StatelessWidget {
+class JournalHourlyTimelineList extends StatefulWidget {
   const JournalHourlyTimelineList({
     super.key,
     this.controller,
@@ -1505,14 +1581,57 @@ class JournalHourlyTimelineList extends StatelessWidget {
   final DateTime? nowOverride;
 
   @override
+  State<JournalHourlyTimelineList> createState() =>
+      _JournalHourlyTimelineListState();
+}
+
+class _JournalHourlyTimelineListState extends State<JournalHourlyTimelineList> {
+  final ValueNotifier<String?> _openSwipeId = ValueNotifier<String?>(null);
+
+  void _closeAnyOpenSwipe() {
+    if (_openSwipeId.value != null) {
+      _openSwipeId.value = null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant JournalHourlyTimelineList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedDate != widget.selectedDate ||
+        oldWidget.pendingAction != widget.pendingAction) {
+      _closeAnyOpenSwipe();
+    } else if (_openSwipeId.value != null &&
+        !widget.entries.any((e) => e.id == _openSwipeId.value)) {
+      _openSwipeId.value = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _openSwipeId.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final entries = widget.entries;
+    final selectedDate = widget.selectedDate;
+    final selectedIds = widget.selectedIds;
+    final pendingAction = widget.pendingAction;
+    final canShareHousehold = widget.canShareHousehold;
+    final onAddAtHour = widget.onAddAtHour;
+    final onToggleSelect = widget.onToggleSelect;
+    final onEditItem = widget.onEditItem;
+    final onShareSlotToHousehold = widget.onShareSlotToHousehold;
+    final onDeleteItem = widget.onDeleteItem;
+
     final grouped = <int, List<FoodLogItemModel>>{};
     for (final item in entries) {
       final hour = int.tryParse(item.loggedTime.split(':').first) ?? 12;
       grouped.putIfAbsent(hour, () => []).add(item);
     }
 
-    final now = nowOverride ?? DateTime.now();
+    final now = widget.nowOverride ?? DateTime.now();
     final isToday =
         normalizeJournalDate(selectedDate) == normalizeJournalDate(now);
     final currentHour = isToday ? now.hour : null;
@@ -1524,19 +1643,26 @@ class JournalHourlyTimelineList extends StatelessWidget {
     };
     final hours = hoursSet.toList()..sort();
 
-    return ListView.builder(
-      controller: controller,
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(
-        10,
-        8,
-        12,
-        selectedIds.isNotEmpty
-            ? kMainShellFloatingOverlayHeight + 76
-            : kMainShellSearchBarListBottomPadding,
-      ),
-      itemCount: hours.length,
-      itemBuilder: (context, index) {
+    return NotificationListener<ScrollStartNotification>(
+      onNotification: (notification) {
+        if (notification.metrics.axis == Axis.vertical) {
+          _closeAnyOpenSwipe();
+        }
+        return false;
+      },
+      child: ListView.builder(
+        controller: widget.controller,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          10,
+          8,
+          12,
+          selectedIds.isNotEmpty
+              ? kMainShellFloatingOverlayHeight + 76
+              : kMainShellSearchBarListBottomPadding,
+        ),
+        itemCount: hours.length,
+        itemBuilder: (context, index) {
         final hour = hours[index];
         final isFirst = index == 0;
         final isLast = index == hours.length - 1;
@@ -1740,7 +1866,7 @@ class JournalHourlyTimelineList extends StatelessWidget {
                               label: 'Copier ce repas vers le foyer',
                               child: PressableScale(
                                 onTap: () =>
-                                    onShareSlotToHousehold!(hour, hourEntries),
+                                    onShareSlotToHousehold(hour, hourEntries),
                                 scale: 0.90,
                                 haptic: true,
                                 borderRadius: BorderRadius.circular(8),
@@ -1846,28 +1972,20 @@ class JournalHourlyTimelineList extends StatelessWidget {
                             left: 34,
                             bottom: 7,
                           ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: Dismissible(
-                              key: ValueKey<String>(item.id),
-                              direction: DismissDirection.endToStart,
-                              background: Container(
-                                alignment: Alignment.centerRight,
-                                padding: const EdgeInsets.only(right: 16),
-                                color: AppColors.error.withValues(alpha: 0.22),
-                                child: const Icon(
-                                  LucideIcons.trash2,
-                                  color: AppColors.error,
-                                  size: 18,
-                                ),
-                              ),
-                              onDismissed: (_) => onDeleteItem(item),
-                              child: PressableScale(
-                                onTap: () => onToggleSelect(item),
-                                scale: 0.97,
-                                haptic: true,
-                                borderRadius: BorderRadius.circular(12),
-                                child: AnimatedContainer(
+                          child: SwipeToRevealDeleteCard(
+                            key: ValueKey<String>('swipe_${item.id}'),
+                            itemId: item.id,
+                            openItemIdNotifier: _openSwipeId,
+                            onDelete: () => onDeleteItem(item),
+                            child: PressableScale(
+                              onTap: () {
+                                _closeAnyOpenSwipe();
+                                onToggleSelect(item);
+                              },
+                              scale: 0.97,
+                              haptic: true,
+                              borderRadius: BorderRadius.circular(12),
+                              child: AnimatedContainer(
                                   duration:
                                       MediaQuery.disableAnimationsOf(context)
                                           ? Duration.zero
@@ -2087,7 +2205,10 @@ class JournalHourlyTimelineList extends StatelessWidget {
                                               ),
                                               const SizedBox(width: 8),
                                               PressableScale(
-                                                onTap: () => onEditItem(item),
+                                                onTap: () {
+                                                  _closeAnyOpenSwipe();
+                                                  onEditItem(item);
+                                                },
                                                 scale: 0.90,
                                                 haptic: true,
                                                 borderRadius:
@@ -2118,8 +2239,7 @@ class JournalHourlyTimelineList extends StatelessWidget {
                                 ),
                               ),
                             ),
-                          ),
-                        );
+                          );
                       },
                     ),
                 ],
@@ -2128,6 +2248,7 @@ class JournalHourlyTimelineList extends StatelessWidget {
           ),
         );
       },
+      ),
     );
   }
 }

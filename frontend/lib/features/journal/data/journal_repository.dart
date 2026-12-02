@@ -4,6 +4,66 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'package:malvifactor/core/network/dio_client.dart';
+import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
+
+/// Builds the exact `POST /api/v1/logs` payload required to recreate a deleted
+/// [FoodLogItemModel] identically (classic food, recipe, or free quick-add),
+/// strictly without re-sharing with the household (`share_with_household: false`).
+Map<String, dynamic> buildRestoreLogPayload(FoodLogItemModel item) {
+  final parts = item.loggedTime.trim().split(':');
+  final hh = (int.tryParse(parts.isNotEmpty ? parts[0] : '12') ?? 12)
+      .clamp(0, 23)
+      .toString()
+      .padLeft(2, '0');
+  final mm = (int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0)
+      .clamp(0, 59)
+      .toString()
+      .padLeft(2, '0');
+  final ss = (int.tryParse(parts.length > 2 ? parts[2] : '0') ?? 0)
+      .clamp(0, 59)
+      .toString()
+      .padLeft(2, '0');
+  final normalizedTime = '$hh:$mm:$ss';
+
+  if (item.foodId != null) {
+    return <String, dynamic>{
+      'logged_date': item.loggedDate,
+      'logged_time': normalizedTime,
+      'food_id': item.foodId,
+      'quantity_g': item.quantityG > 0 ? item.quantityG : 100.0,
+      'share_with_household': false,
+    };
+  }
+
+  if (item.recipeId != null) {
+    return <String, dynamic>{
+      'logged_date': item.loggedDate,
+      'logged_time': normalizedTime,
+      'recipe_id': item.recipeId,
+      'quantity_g': item.quantityG > 0 ? item.quantityG : 100.0,
+      'share_with_household': false,
+    };
+  }
+
+  final rawName = (item.customName?.trim().isNotEmpty ?? false)
+      ? item.customName!.trim()
+      : item.displayName.trim();
+  final safeName = rawName.isEmpty
+      ? 'Ajout rapide'
+      : (rawName.length > 255 ? rawName.substring(0, 255) : rawName);
+
+  return <String, dynamic>{
+    'logged_date': item.loggedDate,
+    'logged_time': normalizedTime,
+    'custom_name': safeName,
+    if (item.quantityG > 0) 'quantity_g': item.quantityG,
+    'kcal': item.kcal < 0 ? 0.0 : item.kcal,
+    'protein_g': item.proteinG < 0 ? 0.0 : item.proteinG,
+    'fat_g': item.fatG < 0 ? 0.0 : item.fatG,
+    'carbs_g': item.carbsG < 0 ? 0.0 : item.carbsG,
+    'share_with_household': false,
+  };
+}
 
 class HouseholdShareResult {
   const HouseholdShareResult({
@@ -68,6 +128,16 @@ class JournalRepository {
 
   Future<void> deleteLog(String logId) async {
     await _dio.delete<void>('/api/v1/logs/$logId');
+  }
+
+  /// Recreates a deleted food log identically (classic food, recipe, or free add)
+  /// without re-sharing with the household.
+  Future<FoodLogItemModel> restoreLog(FoodLogItemModel item) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/logs',
+      data: buildRestoreLogPayload(item),
+    );
+    return FoodLogItemModel.fromJson(res.data ?? const {});
   }
 
   Future<void> copyDay({
