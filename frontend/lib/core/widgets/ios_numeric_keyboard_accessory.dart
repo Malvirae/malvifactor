@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
@@ -38,6 +39,8 @@ class IosNumericKeyboardAccessory extends StatefulWidget {
 class _IosNumericKeyboardAccessoryState
     extends State<IosNumericKeyboardAccessory> {
   bool _hasNumericFocus = false;
+  bool _isActive = true;
+  bool _postFrameScheduled = false;
 
   bool get _isEnabled =>
       widget.enabledOverride ?? (!kIsWeb && Platform.isIOS);
@@ -45,6 +48,7 @@ class _IosNumericKeyboardAccessoryState
   @override
   void initState() {
     super.initState();
+    _isActive = true;
     FocusManager.instance.addListener(_onFocusChanged);
     _hasNumericFocus = _isEnabled && _detectNumericFocus();
   }
@@ -58,39 +62,79 @@ class _IosNumericKeyboardAccessoryState
   }
 
   @override
+  void deactivate() {
+    _isActive = false;
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _isActive = true;
+    _scheduleFocusSync();
+  }
+
+  @override
   void dispose() {
+    _isActive = false;
     FocusManager.instance.removeListener(_onFocusChanged);
     super.dispose();
   }
 
   void _onFocusChanged() {
+    if (!_isActive || !mounted) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase != SchedulerPhase.idle &&
+        phase != SchedulerPhase.postFrameCallbacks) {
+      _scheduleFocusSync();
+      return;
+    }
+    _syncNumericFocus();
+  }
+
+  void _scheduleFocusSync() {
+    if (_postFrameScheduled || !_isActive || !mounted) return;
+    _postFrameScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _postFrameScheduled = false;
+      if (!mounted || !_isActive) return;
+      _syncNumericFocus();
+    });
+  }
+
+  void _syncNumericFocus() {
+    if (!_isActive || !mounted) return;
     if (!_isEnabled) {
-      if (_hasNumericFocus && mounted) {
+      if (_hasNumericFocus) {
         setState(() => _hasNumericFocus = false);
       }
       return;
     }
     final next = _detectNumericFocus();
-    if (next != _hasNumericFocus && mounted) {
+    if (next != _hasNumericFocus && mounted && _isActive) {
       setState(() => _hasNumericFocus = next);
     }
   }
 
   bool _detectNumericFocus() {
     final focusNode = FocusManager.instance.primaryFocus;
-    final ctx = focusNode?.context;
+    if (focusNode == null || !focusNode.hasPrimaryFocus) return false;
+    final ctx = focusNode.context;
     if (ctx == null || !ctx.mounted) return false;
 
-    if (ctx.widget is EditableText) {
-      final editable = ctx.widget as EditableText;
-      return !editable.readOnly &&
-          isNumericTextInputType(editable.keyboardType);
-    }
+    try {
+      final widget = ctx.widget;
+      if (widget is EditableText) {
+        return !widget.readOnly && isNumericTextInputType(widget.keyboardType);
+      }
 
-    final ancestor = ctx.findAncestorWidgetOfExactType<EditableText>();
-    if (ancestor != null) {
-      return !ancestor.readOnly &&
-          isNumericTextInputType(ancestor.keyboardType);
+      final ancestor = ctx.findAncestorWidgetOfExactType<EditableText>();
+      if (ancestor != null) {
+        return !ancestor.readOnly &&
+            isNumericTextInputType(ancestor.keyboardType);
+      }
+    } catch (_) {
+      return false;
     }
 
     return false;
@@ -108,7 +152,8 @@ class _IosNumericKeyboardAccessoryState
     }
 
     final keyboardBottom =
-        widget.keyboardHeightOverride ?? MediaQuery.viewInsetsOf(context).bottom;
+        (widget.keyboardHeightOverride ?? MediaQuery.viewInsetsOf(context).bottom)
+            .clamp(0.0, double.infinity);
     final showAccessory = _hasNumericFocus && keyboardBottom > 0;
 
     return Stack(

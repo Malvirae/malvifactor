@@ -390,57 +390,12 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     }
   }
 
-  Future<String?> _showManualBarcodeEntryDialog({String? initialCode}) async {
-    final prefill = initialCode?.trim() ?? '';
-    final ctrl = TextEditingController(text: prefill)
-      ..selection = TextSelection.collapsed(offset: prefill.length);
-    final isCorrection = prefill.isNotEmpty;
-
-    final entered = await showDialog<String>(
+  Future<String?> _showManualBarcodeEntryDialog({String? initialCode}) {
+    return showDialog<String>(
       context: context,
       useRootNavigator: true,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: Text(isCorrection ? 'Corriger le code-barres' : 'Saisir un code'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (isCorrection) ...[
-              const Text(
-                'Ajoutez ou corrigez les chiffres manquants puis relancez la recherche.',
-                style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
-              ),
-              const SizedBox(height: 12),
-            ],
-            TextField(
-              controller: ctrl,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              style: AppTheme.numericStyle(fontSize: 16),
-              decoration: const InputDecoration(
-                labelText: 'Code EAN-8 / EAN-13 / UPC',
-                hintText: '3017620422003',
-              ),
-              onSubmitted: (value) => Navigator.of(ctx).pop(value.trim()),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('Rechercher'),
-          ),
-        ],
-      ),
+      builder: (_) => _ManualBarcodeDialog(initialCode: initialCode),
     );
-    ctrl.dispose();
-    return entered;
   }
 
   Future<void> _openManualBarcodeDialog() async {
@@ -1766,5 +1721,112 @@ class _BarcodeLockOverlayPainter extends CustomPainter {
         oldDelegate.targetRect != targetRect ||
         oldDelegate.curvedProgress != curvedProgress ||
         oldDelegate.linearProgress != linearProgress;
+  }
+}
+
+class _ManualBarcodeDialog extends StatefulWidget {
+  const _ManualBarcodeDialog({this.initialCode});
+
+  final String? initialCode;
+
+  @override
+  State<_ManualBarcodeDialog> createState() => _ManualBarcodeDialogState();
+}
+
+class _ManualBarcodeDialogState extends State<_ManualBarcodeDialog> {
+  late final TextEditingController _controller;
+  late final FocusNode _focusNode;
+  late final bool _isCorrection;
+  String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    final prefill = widget.initialCode?.trim() ?? '';
+    _isCorrection = prefill.isNotEmpty;
+    _controller = TextEditingController(text: prefill)
+      ..selection = TextSelection.collapsed(offset: prefill.length);
+    _focusNode = FocusNode();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _cancel() {
+    _focusNode.unfocus();
+    FocusScope.of(context).unfocus();
+    Navigator.of(context).pop<String?>(null);
+  }
+
+  void _submit([String? raw]) {
+    final trimmed = (raw ?? _controller.text).trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _validationError = 'Veuillez saisir un code-barres.';
+      });
+      return;
+    }
+    _focusNode.unfocus();
+    FocusScope.of(context).unfocus();
+    Navigator.of(context).pop<String>(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.surface,
+      title: Text(
+        _isCorrection ? 'Corriger le code-barres' : 'Saisir un code',
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_isCorrection) ...[
+            const Text(
+              'Ajoutez ou corrigez les chiffres manquants puis relancez la recherche.',
+              style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: 12),
+          ],
+          TextField(
+            key: const ValueKey<String>('manual_barcode_input'),
+            controller: _controller,
+            focusNode: _focusNode,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            style: AppTheme.numericStyle(fontSize: 16),
+            decoration: InputDecoration(
+              labelText: 'Code EAN-8 / EAN-13 / UPC',
+              hintText: '3017620422003',
+              errorText: _validationError,
+            ),
+            onChanged: (_) {
+              if (_validationError != null) {
+                setState(() => _validationError = null);
+              }
+            },
+            onSubmitted: _submit,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey<String>('manual_barcode_cancel_button'),
+          onPressed: _cancel,
+          child: const Text('Annuler'),
+        ),
+        ElevatedButton(
+          key: const ValueKey<String>('manual_barcode_submit_button'),
+          onPressed: () => _submit(),
+          child: const Text('Rechercher'),
+        ),
+      ],
+    );
   }
 }

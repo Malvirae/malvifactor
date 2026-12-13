@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'package:malvifactor/core/widgets/ios_numeric_keyboard_accessory.dart';
 import 'package:malvifactor/features/food_logger/data/barcode_scanner_utils.dart';
 import 'package:malvifactor/features/food_logger/presentation/barcode_scanner_screen.dart';
 import 'package:malvifactor/features/food_logger/presentation/nutrition_label_scanner_screen.dart';
@@ -457,6 +458,122 @@ void main() {
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
         expect(find.text('Étiquette IA'), findsOneWidget);
         expect(find.text('Saisir code'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'manual barcode dialog on simulated iOS handles Cancel, empty validation, and valid submit cleanly with zero controller/overlay errors',
+      (tester) async {
+        tester.view.physicalSize = const Size(1179, 2556);
+        tester.view.devicePixelRatio = 3.0;
+        tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+        addTearDown(tester.view.reset);
+
+        String? poppedCode;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              builder: (context, child) => IosNumericKeyboardAccessory(
+                enabledOverride: true,
+                child: child!,
+              ),
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) => Center(
+                    child: ElevatedButton(
+                      key: const ValueKey<String>('open_scanner_btn'),
+                      onPressed: () async {
+                        poppedCode = await Navigator.of(ctx).push<String>(
+                          MaterialPageRoute<String>(
+                            builder: (_) => const BarcodeScannerScreen(
+                              returnRawCodeOnly: true,
+                              useCameraOverride: true,
+                              initialCameraErrorOverride:
+                                  'Simulateur sans caméra',
+                            ),
+                          ),
+                        );
+                      },
+                      child: const Text('Ouvrir'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('open_scanner_btn')),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Open dialog and tap Cancel.
+        await tester.tap(
+          find.byKey(const ValueKey<String>('scanner_manual_code_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Saisir un code'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('ios_numeric_keyboard_bar')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('manual_barcode_cancel_button')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Saisir un code'), findsNothing);
+        expect(
+          find.byKey(const ValueKey<String>('ios_numeric_keyboard_bar')),
+          findsNothing,
+        );
+        expect(poppedCode, isNull);
+
+        // 2. Re-open dialog, submit empty -> stays open with inline validation error.
+        await tester.tap(
+          find.byKey(const ValueKey<String>('scanner_manual_code_button')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('manual_barcode_submit_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Saisir un code'), findsOneWidget);
+        expect(find.text('Veuillez saisir un code-barres.'), findsOneWidget);
+
+        // 3. Enter valid code -> clears error and pops cleanly through exit transition.
+        await tester.enterText(
+          find.byKey(const ValueKey<String>('manual_barcode_input')),
+          '3017620422003',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Veuillez saisir un code-barres.'), findsNothing);
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('manual_barcode_submit_button')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(poppedCode, equals('3017620422003'));
+        expect(
+          find.byKey(const ValueKey<String>('ios_numeric_keyboard_bar')),
+          findsNothing,
+        );
       },
     );
   });
