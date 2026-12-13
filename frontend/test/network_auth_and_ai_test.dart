@@ -3,11 +3,17 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:malvifactor/core/config/server_config_provider.dart';
 import 'package:malvifactor/core/network/dio_client.dart';
+import 'package:malvifactor/features/auth/data/auth_repository.dart';
+import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/food_logger/presentation/meal_ai_estimate_sheet.dart';
+import 'package:malvifactor/features/profile/data/profile_repository.dart';
+import 'package:malvifactor/features/profile/providers/profile_provider.dart';
 
 class _StubAdapter implements HttpClientAdapter {
   _StubAdapter(this.handler);
@@ -297,4 +303,137 @@ void main() {
       );
     });
   });
+
+  group('AuthNotifier Riverpod debug invalidation safety', () {
+    test('login, refreshActiveDataProviders, and logout avoid CircularDependencyError', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final container = ProviderContainer(
+        overrides: [
+          serverConfigProvider.overrideWith((_) => _FakeServerConfigNotifier()),
+          authRepositoryProvider.overrideWithValue(_FakeAuthRepository()),
+          profileRepositoryProvider.overrideWithValue(_FakeProfileRepository()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Initialize authProvider and let restoreSession() settle cleanly.
+      container.read(authProvider);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        container.read(authProvider).status,
+        equals(AuthStatus.unauthenticated),
+      );
+
+      // Activate the profileProvider -> authProvider dependency edge.
+      container.read(profileProvider);
+      await Future<void>.delayed(Duration.zero);
+
+      final ok = await container.read(authProvider.notifier).login(
+            identifier: 'axel',
+            password: 'secret',
+          );
+      expect(ok, isTrue);
+      expect(
+        container.read(authProvider).status,
+        equals(AuthStatus.authenticated),
+      );
+      expect(container.read(authProvider).errorMessage, isNull);
+
+      container.read(authProvider.notifier).refreshActiveDataProviders();
+      await Future<void>.delayed(Duration.zero);
+
+      await container.read(authProvider.notifier).logout();
+      expect(
+        container.read(authProvider).status,
+        equals(AuthStatus.unauthenticated),
+      );
+    });
+  });
+}
+
+class _FakeServerConfigNotifier extends ServerConfigNotifier {
+  _FakeServerConfigNotifier() : super(const FlutterSecureStorage());
+
+  @override
+  Future<void> load() async {}
+}
+
+class _FakeAuthRepository extends AuthRepository {
+  _FakeAuthRepository()
+      : super(
+          dio: Dio(BaseOptions(baseUrl: 'https://macro.example.com')),
+          storage: const FlutterSecureStorage(),
+        );
+
+  static final UserModel _user = UserModel(
+    id: 'user-1',
+    email: 'axel@example.com',
+    username: 'axel',
+    displayName: 'Axel',
+    isAdmin: false,
+    isActive: true,
+    householdId: 1,
+    householdName: 'Foyer',
+    createdAt: DateTime.utc(2026, 1, 1),
+  );
+
+  @override
+  Future<bool> hasStoredAccessToken() async => false;
+
+  @override
+  Future<UserModel> login({
+    required String identifier,
+    required String password,
+  }) async =>
+      _user;
+
+  @override
+  Future<UserModel> register({
+    required String username,
+    String? email,
+    String? displayName,
+    required String password,
+  }) async =>
+      _user;
+
+  @override
+  Future<UserModel> fetchCurrentUser() async => _user;
+
+  @override
+  Future<UserModel?> readCachedUser() async => null;
+
+  @override
+  Future<void> clearTokens() async {}
+}
+
+class _FakeProfileRepository extends ProfileRepository {
+  _FakeProfileRepository()
+      : super(Dio(BaseOptions(baseUrl: 'https://macro.example.com')));
+
+  static final UserProfileModel _profile = UserProfileModel(
+    userId: 'user-1',
+    sex: 'male',
+    birthDate: DateTime.utc(1995, 5, 10),
+    heightCm: 178,
+    activityLevel: 'moderate',
+    goalType: 'maintain',
+    targetRateKgPerWeek: 0,
+    proteinPreference: 'standard',
+    dietStyle: 'balanced',
+    checkinDay: 0,
+    initialTdeeKcal: 2500,
+    currentTdeeKcal: 2500,
+    currentCalorieTarget: 2500,
+    currentProteinG: 160,
+    currentFatG: 75,
+    currentCarbsG: 295,
+    onboardingCompleted: true,
+    updatedAt: DateTime.utc(2026, 1, 1),
+  );
+
+  @override
+  Future<UserProfileModel> fetchProfile() async => _profile;
+
+  @override
+  Future<UserProfileModel?> readCachedProfile() async => null;
 }

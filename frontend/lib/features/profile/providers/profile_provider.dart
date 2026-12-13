@@ -83,10 +83,11 @@ class ProfileNotifier extends StateNotifier<AsyncValue<UserProfileModel>> {
         referenceWeightKg: referenceWeightKg,
       );
       state = AsyncValue.data(updated);
-      _ref.invalidate(dashboardProvider);
-      _ref.invalidate(strategyProvider);
-      _ref.invalidate(journalDayByDateProvider);
-      _ref.invalidate(fullMetricContextProvider);
+      final container = _ref.container;
+      container.invalidate(dashboardProvider);
+      container.invalidate(strategyProvider);
+      container.invalidate(journalDayByDateProvider);
+      container.invalidate(fullMetricContextProvider);
       return null;
     } on DioException catch (e) {
       final detail = e.response?.data is Map<String, dynamic>

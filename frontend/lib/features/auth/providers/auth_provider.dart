@@ -129,24 +129,26 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   void _invalidateUserScopedProviders() {
-    _ref.invalidate(profileProvider);
-    _ref.invalidate(dashboardProvider);
-    _ref.invalidate(strategyProvider);
-    _ref.invalidate(fullMetricContextProvider);
-    _ref.invalidate(journalDayByDateProvider);
-    _ref.invalidate(journalWeekLoggedDaysProvider);
-    _ref.invalidate(customFoodsProvider);
-    _ref.invalidate(foodSuggestionsProvider);
-    _ref.invalidate(recipesListProvider);
+    final container = _ref.container;
+    container.invalidate(profileProvider);
+    container.invalidate(dashboardProvider);
+    container.invalidate(strategyProvider);
+    container.invalidate(fullMetricContextProvider);
+    container.invalidate(journalDayByDateProvider);
+    container.invalidate(journalWeekLoggedDaysProvider);
+    container.invalidate(customFoodsProvider);
+    container.invalidate(foodSuggestionsProvider);
+    container.invalidate(recipesListProvider);
   }
 
   void refreshActiveDataProviders() {
-    _ref.read(profileProvider.notifier).load(silent: true);
-    _ref.invalidate(dashboardProvider);
-    _ref.invalidate(strategyProvider);
-    _ref.invalidate(fullMetricContextProvider);
-    _ref.invalidate(journalDayByDateProvider);
-    _ref.invalidate(journalWeekLoggedDaysProvider);
+    final container = _ref.container;
+    container.read(profileProvider.notifier).load(silent: true);
+    container.invalidate(dashboardProvider);
+    container.invalidate(strategyProvider);
+    container.invalidate(fullMetricContextProvider);
+    container.invalidate(journalDayByDateProvider);
+    container.invalidate(journalWeekLoggedDaysProvider);
   }
 
   Future<bool> retryConnection() async {
@@ -279,8 +281,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
         .read(healthConnectProvider.notifier)
         .syncWeights(interactive: false);
     if (synced) {
-      _ref.invalidate(dashboardProvider);
-      _ref.invalidate(fullMetricContextProvider);
+      final container = _ref.container;
+      container.invalidate(dashboardProvider);
+      container.invalidate(fullMetricContextProvider);
     }
   }
 }
