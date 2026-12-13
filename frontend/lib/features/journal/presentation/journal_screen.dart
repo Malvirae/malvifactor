@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
@@ -3017,7 +3018,7 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
   void _onMacroFieldChanged(String field, String raw) {
     if (_isProgrammaticUpdate) return;
     if (_isFreeEntry) {
-      final parsed = double.tryParse(raw.replaceAll(',', '.').trim());
+      final parsed = parseFrDouble(raw);
       if (parsed != null && parsed >= 0) {
         final effectiveRatio =
             (_baseQtyG > 0 && _currentQtyG > 0) ? (_currentQtyG / _baseQtyG) : 1.0;
@@ -3042,7 +3043,7 @@ class _JournalEditLogSheetState extends ConsumerState<JournalEditLogSheet> {
   }
 
   double _parseField(TextEditingController ctrl, double fallback) {
-    return double.tryParse(ctrl.text.replaceAll(',', '.').trim()) ?? fallback;
+    return parseFrDouble(ctrl.text) ?? fallback;
   }
 
   Future<void> _submit() async {

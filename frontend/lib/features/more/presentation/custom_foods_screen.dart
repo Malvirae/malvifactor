@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
@@ -240,12 +241,9 @@ class _CustomFoodsScreenState extends ConsumerState<CustomFoodsScreen> {
                         return;
                       }
                       double parse(TextEditingController c, double fallback) =>
-                          double.tryParse(c.text.trim().replaceAll(',', '.')) ??
-                          fallback;
+                          parseFrDouble(c.text) ?? fallback;
                       double? parseOptionalServing(TextEditingController c) {
-                        final raw = c.text.trim().replaceAll(',', '.');
-                        if (raw.isEmpty) return null;
-                        final v = double.tryParse(raw);
+                        final v = parseFrDouble(c.text);
                         if (v == null || v <= 0 || v > 5000) return null;
                         return v;
                       }

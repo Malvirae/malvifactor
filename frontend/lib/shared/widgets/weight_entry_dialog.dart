@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
@@ -49,14 +50,11 @@ Future<void> showManualWeightDialog(
           onPressed: () => Navigator.of(ctx).pop(false),
           child: const Text('Annuler'),
         ),
-        ElevatedButton(
-          onPressed: () async {
-            final weight = double.tryParse(
-              weightCtrl.text.trim().replaceAll(',', '.'),
-            );
-            if (weight == null || weight <= 20 || weight >= 350) return;
-            final fatRaw = fatCtrl.text.trim().replaceAll(',', '.');
-            final fat = fatRaw.isEmpty ? null : double.tryParse(fatRaw);
+          ElevatedButton(
+            onPressed: () async {
+              final weight = parseFrDouble(weightCtrl.text);
+              if (weight == null || weight <= 20 || weight >= 350) return;
+              final fat = parseFrDouble(fatCtrl.text);
 
             await ref.read(dashboardRepositoryProvider).createManualWeight(
                   measuredAt: DateTime.now(),

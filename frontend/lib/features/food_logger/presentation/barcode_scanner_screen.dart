@@ -836,6 +836,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       );
     }
 
+    final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewport = constraints.biggest;
@@ -1006,7 +1007,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
             Positioned(
               left: 20,
               right: 20,
-              bottom: _error != null ? 92 : 28,
+              bottom: bottomSafe + (_error != null ? 88 : 20),
               child: Center(
                 child: TextButton.icon(
                   onPressed: (_isSearching || _isHandlingBarcode)
@@ -1037,7 +1038,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
               Positioned(
                 left: 20,
                 right: 20,
-                bottom: 24,
+                bottom: bottomSafe + 16,
                 child: Card(
                   color: AppColors.error.withValues(alpha: 0.92),
                   child: Padding(

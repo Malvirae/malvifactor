@@ -10,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/services/health_connect_service.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/features/analytics/providers/analytics_provider.dart';
 import 'package:malvifactor/features/auth/providers/auth_provider.dart';
 import 'package:malvifactor/features/dashboard/data/dashboard_repository.dart';
@@ -144,20 +145,20 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
         setState(() => _errorMessage = 'Indique ton prénom pour continuer.');
         return false;
       }
-      final h = double.tryParse(_heightCtrl.text.replaceAll(',', '.'));
+      final h = parseFrDouble(_heightCtrl.text);
       if (h == null || h <= 50 || h >= 300) {
         setState(() => _errorMessage = 'Taille invalide (en cm).');
         return false;
       }
     } else if (_step == 1) {
-      final w = double.tryParse(_weightCtrl.text.replaceAll(',', '.'));
+      final w = parseFrDouble(_weightCtrl.text);
       if (w == null || w <= 20 || w >= 350) {
         setState(() => _errorMessage = 'Poids actuel requis (en kg).');
         return false;
       }
-      final fatRaw = _bodyFatCtrl.text.trim().replaceAll(',', '.');
+      final fatRaw = _bodyFatCtrl.text.trim();
       if (fatRaw.isNotEmpty) {
-        final f = double.tryParse(fatRaw);
+        final f = parseFrDouble(fatRaw);
         if (f == null || f < 5 || f > 60) {
           setState(() => _errorMessage = 'Masse grasse entre 5 % et 60 %.');
           return false;
@@ -186,16 +187,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
   }
 
   Future<void> _calculatePlan() async {
-    final height = double.parse(_heightCtrl.text.replaceAll(',', '.'));
-    final weight = double.parse(_weightCtrl.text.replaceAll(',', '.'));
-    final fatRaw = _bodyFatCtrl.text.trim().replaceAll(',', '.');
-    final bodyFat = fatRaw.isEmpty ? null : double.tryParse(fatRaw);
-    final manualTdeeRaw = _manualTdeeCtrl.text.trim();
-    final manualTdee =
-        manualTdeeRaw.isEmpty ? null : int.tryParse(manualTdeeRaw);
-    final targetWeightRaw = _targetWeightCtrl.text.trim().replaceAll(',', '.');
-    final targetWeight =
-        targetWeightRaw.isEmpty ? null : double.tryParse(targetWeightRaw);
+    final height = parseFrDouble(_heightCtrl.text);
+    final weight = parseFrDouble(_weightCtrl.text);
+    if (height == null || weight == null) return;
+    final bodyFat = parseFrDouble(_bodyFatCtrl.text);
+    final manualTdee = parseFrInt(_manualTdeeCtrl.text);
+    final targetWeight = parseFrDouble(_targetWeightCtrl.text);
     final effectiveRate = _goalType == 'maintain' ? 0.0 : _targetRate;
 
     setState(() {

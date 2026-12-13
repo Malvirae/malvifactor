@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/presentation/widgets/food_search_widgets.dart';
@@ -72,13 +73,11 @@ class _BarcodeReviewSheetState extends ConsumerState<BarcodeReviewSheet> {
   }
 
   double _parse(TextEditingController c, double fallback) {
-    return double.tryParse(c.text.trim().replaceAll(',', '.')) ?? fallback;
+    return parseFrDouble(c.text) ?? fallback;
   }
 
   double? _parseOptionalPositive(TextEditingController c) {
-    final raw = c.text.trim().replaceAll(',', '.');
-    if (raw.isEmpty) return null;
-    final parsed = double.tryParse(raw);
+    final parsed = parseFrDouble(c.text);
     if (parsed == null || parsed <= 0 || parsed > 5000) return null;
     return parsed;
   }

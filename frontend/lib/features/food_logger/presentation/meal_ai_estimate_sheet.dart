@@ -12,6 +12,7 @@ import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/ai/data/ai_repository.dart';
 import 'package:malvifactor/features/dashboard/providers/dashboard_provider.dart';
@@ -239,9 +240,7 @@ class _MealAiEstimateSheetState extends ConsumerState<MealAiEstimateSheet>
       (_descriptionCtrl.text.trim().isNotEmpty || _imageBytes != null);
 
   double? _parseNum(String raw) {
-    final cleaned = raw.trim().replaceAll(',', '.');
-    if (cleaned.isEmpty) return null;
-    return double.tryParse(cleaned);
+    return parseFrDouble(raw);
   }
 
   String _fmtNumber(double value, {int decimals = 1}) {

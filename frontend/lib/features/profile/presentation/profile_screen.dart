@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/profile/data/profile_repository.dart';
 import 'package:malvifactor/features/profile/providers/profile_provider.dart';
@@ -85,20 +86,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final height = double.parse(_heightController.text.replaceAll(',', '.'));
-    final rawRate = _goalType == 'maintain'
-        ? 0.0
-        : (double.tryParse(_rateController.text.replaceAll(',', '.')) ?? 0.0);
+    final height = parseFrDouble(_heightController.text);
+    if (height == null) return;
+    final rawRate =
+        _goalType == 'maintain' ? 0.0 : (parseFrDouble(_rateController.text) ?? 0.0);
     final normalizedRate = switch (_goalType) {
       'maintain' => 0.0,
       'lose' => -rawRate.abs(),
       'gain' => rawRate.abs(),
       _ => rawRate,
     };
-    final targetWeightRaw =
-        _targetWeightController.text.trim().replaceAll(',', '.');
-    final targetWeightKg =
-        targetWeightRaw.isEmpty ? null : double.tryParse(targetWeightRaw);
+    final targetWeightKg = parseFrDouble(_targetWeightController.text);
 
     setState(() => _isSaving = true);
     final error = await ref.read(profileProvider.notifier).saveAndRecalculate(
@@ -174,7 +172,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           return Form(
             key: _formKey,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                8,
+                16,
+                32 + MediaQuery.viewPaddingOf(context).bottom,
+              ),
               children: [
                 if (!isProgram) ...[
                   Card(

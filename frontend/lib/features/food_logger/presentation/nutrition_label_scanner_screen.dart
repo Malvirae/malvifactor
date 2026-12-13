@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/services/nutrition_ocr_service.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/features/food_logger/data/food_repository.dart';
 import 'package:malvifactor/features/food_logger/data/nutrition_label_parser.dart';
 import 'package:malvifactor/features/food_logger/providers/food_basket_provider.dart';
@@ -265,8 +266,7 @@ class _NutritionLabelScannerScreenState
 
   String _fmt(double v) => v.toStringAsFixed(v % 1 == 0 ? 0 : 1);
 
-  double _parse(TextEditingController c) =>
-      double.tryParse(c.text.trim().replaceAll(',', '.')) ?? 0.0;
+  double _parse(TextEditingController c) => parseFrDouble(c.text) ?? 0.0;
 
   Future<void> _save() async {
     if (_isSaving || _isScanning) return;
@@ -274,9 +274,7 @@ class _NutritionLabelScannerScreenState
 
     setState(() => _isSaving = true);
     try {
-      final rawServing = _servingSizeCtrl.text.trim().replaceAll(',', '.');
-      final parsedServing =
-          rawServing.isEmpty ? null : double.tryParse(rawServing);
+      final parsedServing = parseFrDouble(_servingSizeCtrl.text);
       final validServing = (parsedServing != null &&
               parsedServing > 0 &&
               parsedServing <= 5000)
@@ -334,7 +332,12 @@ class _NutritionLabelScannerScreenState
       body: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            8,
+            16,
+            32 + MediaQuery.viewPaddingOf(context).bottom,
+          ),
           children: [
             if (widget.barcode != null && widget.barcode!.isNotEmpty)
               Padding(

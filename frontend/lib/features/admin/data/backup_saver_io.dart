@@ -37,8 +37,10 @@ Future<String> saveOrShareBackupFile({
     }
   }
 
-  final dir = await getDownloadsDirectory() ??
-      await getApplicationDocumentsDirectory();
+  final dir = Platform.isIOS
+      ? await getApplicationDocumentsDirectory()
+      : (await getDownloadsDirectory() ??
+          await getApplicationDocumentsDirectory());
   final file = File('${dir.path}${Platform.pathSeparator}$safeName');
   await file.writeAsBytes(bytes, flush: true);
   return 'Sauvegarde enregistrée : ${file.path}';

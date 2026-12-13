@@ -1,0 +1,45 @@
+{
+  "name": "MalviFactor",
+  "identifier": "com.etixel.malvifactor.source",
+  "subtitle": "Suivi nutritionnel & calcul adaptatif du TDEE",
+  "description": "Source officielle SideStore / AltStore pour MalviFactor (client iOS).",
+  "website": "https://github.com/Malvirae/malvifactor",
+  "tintColor": "#38BDF8",
+  "featuredApps": [
+    "com.etixel.malvifactor"
+  ],
+  "apps": [
+    {
+      "name": "MalviFactor",
+      "bundleIdentifier": "com.etixel.malvifactor",
+      "developerName": "Etixel",
+      "subtitle": "Nutrition & TDEE adaptatif",
+      "localizedDescription": "Suivez vos apports quotidiens, scannez vos codes-barres, estimez vos repas par IA et ajustez automatiquement vos objectifs caloriques selon votre TDEE réel.",
+      "iconURL": "https://raw.githubusercontent.com/Malvirae/malvifactor/main/frontend/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
+      "tintColor": "#38BDF8",
+      "category": "health-fitness",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "buildVersion": "50",
+          "date": "2026-12-13",
+          "localizedDescription": "Compatibilité native iOS (iPhone 17 / SideStore), barre OK au-dessus du clavier numérique, normalisation virgule française et adaptation SafeArea / Dynamic Island.",
+          "downloadURL": "https://github.com/Malvirae/malvifactor/releases/download/v2.1.0/MalviFactor-ios-unsigned.ipa",
+          "size": 55000000,
+          "minOSVersion": "15.5"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "MalviFactor utilise la caméra pour scanner les codes-barres et analyser vos repas.",
+          "NSPhotoLibraryUsageDescription": "MalviFactor accède à vos photos pour estimer les macros de vos repas.",
+          "NSLocalNetworkUsageDescription": "MalviFactor se connecte à votre serveur local sur votre réseau Wi-Fi.",
+          "NSMicrophoneUsageDescription": "MalviFactor utilise le micro pour la dictée vocale de vos repas.",
+          "NSSpeechRecognitionUsageDescription": "MalviFactor utilise la reconnaissance vocale pour transcrire vos repas."
+        }
+      }
+    }
+  ],
+  "news": []
+}

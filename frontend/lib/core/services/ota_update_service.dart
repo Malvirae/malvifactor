@@ -12,6 +12,8 @@ import 'package:malvifactor/core/theme/app_theme.dart';
 const String _githubLatestReleaseUrl =
     'https://api.github.com/repos/Malvirae/malvifactor/releases/latest';
 const String _githubOtaToken = String.fromEnvironment('GITHUB_OTA_TOKEN');
+const String kSideStoreSourceUrl =
+    'https://raw.githubusercontent.com/Malvirae/malvifactor/main/sidestore-source.json';
 
 class OtaReleaseInfo {
   const OtaReleaseInfo({

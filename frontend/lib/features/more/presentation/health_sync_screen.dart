@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -17,7 +20,10 @@ import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
 import 'package:malvifactor/shared/widgets/weight_entry_dialog.dart';
 
 class HealthSyncScreen extends ConsumerWidget {
-  const HealthSyncScreen({super.key});
+  const HealthSyncScreen({super.key, this.isIosOverride});
+
+  @visibleForTesting
+  final bool? isIosOverride;
 
   Future<void> _confirmResetData(
     BuildContext context,
@@ -99,6 +105,8 @@ class HealthSyncScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final hc = ref.watch(healthConnectProvider);
     final profile = ref.watch(profileProvider).valueOrNull;
+    final isIos = isIosOverride ?? (!kIsWeb && Platform.isIOS);
+    final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
     final lastSyncText = hc.lastSyncedAt != null
         ? DateFormat('dd/MM/yyyy à HH:mm').format(hc.lastSyncedAt!)
         : 'Jamais synchronisé';
@@ -106,138 +114,138 @@ class HealthSyncScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Données & Synchronisation')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 32 + bottomSafe),
         children: [
-          Container(
-            decoration: AppTheme.matteCardDecoration(),
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
+          if (!isIos) ...[
+            Container(
+              decoration: AppTheme.matteCardDecoration(),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: AppColors.carbs.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: const Icon(
+                          LucideIcons.heartPulse,
+                          color: AppColors.carbs,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Google Health Connect',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              hc.isSupported
+                                  ? 'Dernière synchro : $lastSyncText'
+                                  : 'Disponible uniquement sur Android',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (hc.statusMessage != null) ...[
+                    const SizedBox(height: 10),
                     Container(
-                      width: 40,
-                      height: 40,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
                       decoration: BoxDecoration(
-                        color: AppColors.carbs.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(11),
+                        color: AppColors.calories.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppColors.calories.withValues(alpha: 0.35),
+                        ),
                       ),
-                      child: const Icon(
-                        LucideIcons.heartPulse,
-                        color: AppColors.carbs,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Google Health Connect',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            hc.isSupported
-                                ? 'Dernière synchro : $lastSyncText'
-                                : 'Disponible uniquement sur Android',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        hc.statusMessage!,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.calories,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
-                ),
-                if (hc.statusMessage != null) ...[
+                  const SizedBox(height: 12),
+                  const Divider(height: 1, thickness: 0.6, color: Colors.white10),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Synchro automatique au démarrage',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text(
+                        'Importe automatiquement vos nouvelles pesées et masse grasse',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      value: hc.autoSyncEnabled,
+                      activeTrackColor: AppColors.calories,
+                      onChanged: hc.isSupported
+                          ? (val) => ref
+                              .read(healthConnectProvider.notifier)
+                              .setAutoSync(val)
+                          : null,
+                    ),
+                  ),
                   const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.calories.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: AppColors.calories.withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Text(
-                      hc.statusMessage!,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.calories,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+                  ElevatedButton.icon(
+                    onPressed: !hc.isSupported || hc.isSyncing
+                        ? null
+                        : () async {
+                            final ok = await ref
+                                .read(healthConnectProvider.notifier)
+                                .syncWeights(interactive: true);
+                            if (ok) {
+                              ref.invalidate(dashboardProvider);
+                              ref.invalidate(fullMetricContextProvider);
+                            }
+                          },
+                    icon: hc.isSyncing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppColors.background,
+                            ),
+                          )
+                        : const Icon(LucideIcons.refreshCw, size: 17),
+                    label: const Text('Synchroniser maintenant'),
                   ),
                 ],
-                const SizedBox(height: 12),
-                const Divider(height: 1, thickness: 0.6, color: Colors.white10),
-                Material(
-                  type: MaterialType.transparency,
-                  child: SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      'Synchro automatique au démarrage',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Importe automatiquement vos nouvelles pesées et masse grasse',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                    value: hc.autoSyncEnabled,
-                    activeTrackColor: AppColors.calories,
-                    onChanged: hc.isSupported
-                        ? (val) => ref
-                            .read(healthConnectProvider.notifier)
-                            .setAutoSync(val)
-                        : null,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                ElevatedButton.icon(
-                  onPressed: !hc.isSupported || hc.isSyncing
-                      ? null
-                      : () async {
-                          final ok = await ref
-                              .read(healthConnectProvider.notifier)
-                              .syncWeights(interactive: true);
-                          if (ok) {
-                            ref.invalidate(dashboardProvider);
-                            ref.invalidate(fullMetricContextProvider);
-                          }
-                        },
-                  icon: hc.isSyncing
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppColors.background,
-                          ),
-                        )
-                      : const Icon(LucideIcons.refreshCw, size: 17),
-                  label: const Text('Synchroniser maintenant'),
-                ),
-              ],
+              ),
             ),
-          ),
-          if (profile != null) ...[
-            const SizedBox(height: 16),
-            WeightTrendAlgorithmCard(profile: profile),
+            if (profile != null) const SizedBox(height: 16),
           ],
+          if (profile != null) WeightTrendAlgorithmCard(profile: profile),
           const SizedBox(height: 16),
           Container(
             decoration: AppTheme.matteCardDecoration(),

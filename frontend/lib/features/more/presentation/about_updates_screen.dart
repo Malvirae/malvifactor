@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -17,7 +18,10 @@ import 'package:malvifactor/features/journal/presentation/journal_screen.dart';
 import 'package:malvifactor/features/recipes/data/recipe_repository.dart';
 
 class AboutUpdatesScreen extends ConsumerStatefulWidget {
-  const AboutUpdatesScreen({super.key});
+  const AboutUpdatesScreen({super.key, this.isIosOverride});
+
+  @visibleForTesting
+  final bool? isIosOverride;
 
   @override
   ConsumerState<AboutUpdatesScreen> createState() => _AboutUpdatesScreenState();
@@ -26,7 +30,10 @@ class AboutUpdatesScreen extends ConsumerStatefulWidget {
 class _AboutUpdatesScreenState extends ConsumerState<AboutUpdatesScreen> {
   bool _checkingUpdate = false;
 
+  bool get _isIos => widget.isIosOverride ?? (!kIsWeb && Platform.isIOS);
+
   String get _platformLabel {
+    if (widget.isIosOverride == true) return 'iOS';
     if (kIsWeb) return 'Web PWA';
     if (Platform.isAndroid) return 'Android';
     if (Platform.isIOS) return 'iOS';
@@ -187,18 +194,31 @@ class _AboutUpdatesScreenState extends ConsumerState<AboutUpdatesScreen> {
     );
   }
 
+  Future<void> _copySideStoreSourceUrl() async {
+    await Clipboard.setData(const ClipboardData(text: kSideStoreSourceUrl));
+    HapticFeedback.selectionClick();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('URL de la source SideStore copiée.'),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
     return Scaffold(
       appBar: AppBar(title: const Text('Mises à jour & À propos')),
       body: FutureBuilder<PackageInfo>(
         future: PackageInfo.fromPlatform(),
         builder: (context, snapshot) {
-          final version = snapshot.data?.version ?? '1.3.0';
-          final buildNumber = snapshot.data?.buildNumber ?? '17';
+          final version = snapshot.data?.version ?? '2.1.0';
+          final buildNumber = snapshot.data?.buildNumber ?? '50';
 
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 32 + bottomSafe),
             children: [
               Container(
                 decoration: AppTheme.matteCardDecoration(),
@@ -247,115 +267,158 @@ class _AboutUpdatesScreenState extends ConsumerState<AboutUpdatesScreen> {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    ElevatedButton.icon(
-                      onPressed: _checkingUpdate
-                          ? null
-                          : () async {
-                              setState(() => _checkingUpdate = true);
-                              await OtaUpdateService.checkAndPrompt(
-                                context,
-                                showUpToDateMessage: true,
-                              );
-                              if (mounted) {
-                                setState(() => _checkingUpdate = false);
-                              }
-                            },
-                      icon: _checkingUpdate
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppColors.background,
-                              ),
-                            )
-                          : const Icon(LucideIcons.download, size: 17),
-                      label: const Text('Vérifier les mises à jour'),
-                    ),
+                    if (_isIos) ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.08),
+                          ),
+                        ),
+                        child: const Text(
+                          'Mises à jour via SideStore : ajoutez la source MalviFactor dans SideStore pour recevoir les nouvelles versions iOS.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.textSecondary,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const ValueKey<String>(
+                          'copy_sidestore_source_button',
+                        ),
+                        onPressed: _copySideStoreSourceUrl,
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                          foregroundColor: AppColors.calories,
+                          side: BorderSide(
+                            color: AppColors.calories.withValues(alpha: 0.55),
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(Icons.copy_rounded, size: 17),
+                        label: const Text('Copier la source SideStore'),
+                      ),
+                    ] else
+                      ElevatedButton.icon(
+                        onPressed: _checkingUpdate
+                            ? null
+                            : () async {
+                                setState(() => _checkingUpdate = true);
+                                await OtaUpdateService.checkAndPrompt(
+                                  context,
+                                  showUpToDateMessage: true,
+                                );
+                                if (mounted) {
+                                  setState(() => _checkingUpdate = false);
+                                }
+                              },
+                        icon: _checkingUpdate
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: AppColors.background,
+                                ),
+                              )
+                            : const Icon(LucideIcons.download, size: 17),
+                        label: const Text('Vérifier les mises à jour'),
+                      ),
                   ],
                 ),
               ),
               const SizedBox(height: 16),
               Container(
                 decoration: AppTheme.matteCardDecoration(),
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: AppColors.weight.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(9),
+                clipBehavior: Clip.antiAlias,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: AppColors.weight.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: const Icon(
+                            LucideIcons.keyRound,
+                            size: 17,
+                            color: AppColors.weight,
+                          ),
                         ),
-                        child: const Icon(
-                          LucideIcons.keyRound,
+                        title: const Text(
+                          'Changer le mot de passe',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: const Text(
+                          'Mettre à jour votre mot de passe de connexion',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        trailing: const Icon(
+                          LucideIcons.chevronRight,
                           size: 17,
-                          color: AppColors.weight,
+                          color: AppColors.textMuted,
                         ),
+                        onTap: _openChangePasswordDialog,
                       ),
-                      title: const Text(
-                        'Changer le mot de passe',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                      const Divider(
+                        height: 1,
+                        thickness: 0.6,
+                        color: Colors.white10,
+                      ),
+                      ListTile(
+                        leading: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: AppColors.calories.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: const Icon(
+                            LucideIcons.refreshCw,
+                            size: 17,
+                            color: AppColors.calories,
+                          ),
                         ),
-                      ),
-                      subtitle: const Text(
-                        'Mettre à jour votre mot de passe de connexion',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
+                        title: const Text(
+                          'Rafraîchir le cache local',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                      trailing: const Icon(
-                        LucideIcons.chevronRight,
-                        size: 17,
-                        color: AppColors.textMuted,
-                      ),
-                      onTap: _openChangePasswordDialog,
-                    ),
-                    const Divider(
-                      height: 1,
-                      thickness: 0.6,
-                      color: Colors.white10,
-                    ),
-                    ListTile(
-                      leading: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: AppColors.calories.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(9),
+                        subtitle: const Text(
+                          'Force le rechargement du dashboard, journal et suggestions',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
                         ),
-                        child: const Icon(
-                          LucideIcons.refreshCw,
+                        trailing: const Icon(
+                          LucideIcons.chevronRight,
                           size: 17,
-                          color: AppColors.calories,
+                          color: AppColors.textMuted,
                         ),
+                        onTap: _refreshLocalCache,
                       ),
-                      title: const Text(
-                        'Rafraîchir le cache local',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      subtitle: const Text(
-                        'Force le rechargement du dashboard, journal et suggestions',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      trailing: const Icon(
-                        LucideIcons.chevronRight,
-                        size: 17,
-                        color: AppColors.textMuted,
-                      ),
-                      onTap: _refreshLocalCache,
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],

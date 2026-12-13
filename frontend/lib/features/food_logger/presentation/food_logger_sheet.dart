@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/network/dio_client.dart';
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
 import 'package:malvifactor/core/widgets/pressable_scale.dart';
 import 'package:malvifactor/features/ai/presentation/recipe_import_sheet.dart';
@@ -910,8 +912,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
 
   Future<void> _submitQuickAddToBasket({required bool logAlone}) async {
     final name = _quickNameController.text.trim();
-    final kcal =
-        double.tryParse(_quickKcalController.text.replaceAll(',', '.'));
+    final kcal = parseFrDouble(_quickKcalController.text);
     if (name.isEmpty || kcal == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -922,17 +923,12 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
       return;
     }
 
-    final weightParsed =
-        double.tryParse(_quickWeightController.text.replaceAll(',', '.').trim());
+    final weightParsed = parseFrDouble(_quickWeightController.text);
     final weightG =
         (weightParsed != null && weightParsed > 0) ? weightParsed : null;
-    final protein =
-        double.tryParse(_quickProteinController.text.replaceAll(',', '.')) ??
-            0;
-    final fat =
-        double.tryParse(_quickFatController.text.replaceAll(',', '.')) ?? 0;
-    final carbs =
-        double.tryParse(_quickCarbsController.text.replaceAll(',', '.')) ?? 0;
+    final protein = parseFrDouble(_quickProteinController.text) ?? 0;
+    final fat = parseFrDouble(_quickFatController.text) ?? 0;
+    final carbs = parseFrDouble(_quickCarbsController.text) ?? 0;
 
     if (!logAlone) {
       HapticFeedback.lightImpact();
@@ -1052,7 +1048,11 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
         top: true,
         bottom: false,
         child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.94,
+          height: math.min(
+            MediaQuery.of(context).size.height * 0.94,
+            MediaQuery.of(context).size.height -
+                MediaQuery.viewPaddingOf(context).top,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 
 String formatFrNumber(
   double value, {
@@ -480,7 +481,7 @@ class _PortionAwareQuantitySectionState
   }
 
   void _onTextChanged(String raw) {
-    final parsed = double.tryParse(raw.replaceAll(',', '.').trim());
+    final parsed = parseFrDouble(raw);
     if (parsed == null || parsed < 0) {
       if (_quantityG != 0.0) {
         setState(() {
@@ -532,9 +533,7 @@ class _PortionAwareQuantitySectionState
     String? nextLabel;
 
     if (!clear) {
-      final parsed = double.tryParse(
-        _editSizeController.text.trim().replaceAll(',', '.'),
-      );
+      final parsed = parseFrDouble(_editSizeController.text);
       if (parsed == null || parsed <= 0 || parsed > 5000) {
         setState(() {
           _servingError = 'Indiquez un poids valide entre 0,1 et 5000 g.';

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:malvifactor/core/theme/app_theme.dart';
+import 'package:malvifactor/core/utils/number_parsing.dart';
 import 'package:malvifactor/core/widgets/food_category_avatar.dart';
 import 'package:malvifactor/core/widgets/motion_widgets.dart';
 import 'package:malvifactor/features/ai/presentation/recipe_optimize_sheet.dart';
@@ -336,12 +337,8 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       }
     }
 
-    final servings =
-        double.tryParse(_servingsController.text.replaceAll(',', '.')) ?? 1.0;
-    final finalWeightRaw =
-        _finalWeightController.text.trim().replaceAll(',', '.');
-    final parsedFinalWeight =
-        finalWeightRaw.isEmpty ? null : double.tryParse(finalWeightRaw);
+    final servings = parseFrDouble(_servingsController.text) ?? 1.0;
+    final parsedFinalWeight = parseFrDouble(_finalWeightController.text);
     final finalWeight =
         (parsedFinalWeight != null && parsedFinalWeight > 0)
             ? parsedFinalWeight
@@ -394,9 +391,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
   Widget build(BuildContext context) {
     final rawWeight =
         _ingredients.fold<double>(0, (sum, i) => sum + i.quantityG);
-    final customFinalWeight = double.tryParse(
-      _finalWeightController.text.trim().replaceAll(',', '.'),
-    );
+    final customFinalWeight = parseFrDouble(_finalWeightController.text);
     final effectiveWeight =
         (customFinalWeight != null && customFinalWeight > 0)
             ? customFinalWeight
@@ -411,9 +406,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       totalC += ing.effectiveCarbs100g * factor;
     }
     final scale100 = effectiveWeight > 0 ? 100.0 / effectiveWeight : 0.0;
-    final parsedServings = double.tryParse(
-      _servingsController.text.trim().replaceAll(',', '.'),
-    );
+    final parsedServings = parseFrDouble(_servingsController.text);
     final hasValidServings = parsedServings != null && parsedServings > 0;
     final servingWeightG =
         (hasValidServings && effectiveWeight > 0)

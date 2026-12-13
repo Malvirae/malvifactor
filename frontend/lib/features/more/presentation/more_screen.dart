@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -97,7 +100,8 @@ class MoreScreen extends ConsumerWidget {
       body: FutureBuilder<String>(
         future: OtaUpdateService.getCurrentVersion(),
         builder: (context, versionSnap) {
-          final version = versionSnap.data ?? '2.0.9';
+          final version = versionSnap.data ?? '2.1.0';
+          final isIos = !kIsWeb && Platform.isIOS;
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(
@@ -300,7 +304,9 @@ class MoreScreen extends ConsumerWidget {
                     icon: LucideIcons.download,
                     tintColor: AppColors.calories,
                     title: 'Mises à jour & À propos',
-                    subtitle: 'Version v$version · Sécurité & cache',
+                    subtitle: isIos
+                        ? 'Version v$version · Source SideStore'
+                        : 'Version v$version · Sécurité & cache',
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => const AboutUpdatesScreen(),

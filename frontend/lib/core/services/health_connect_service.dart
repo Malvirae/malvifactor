@@ -62,6 +62,7 @@ class HealthConnectNotifier extends StateNotifier<HealthConnectState> {
   final FlutterSecureStorage _storage;
 
   Future<void> _loadPrefs() async {
+    if (!state.isSupported) return;
     final autoRaw = await _storage.read(key: _hcAutoSyncKey);
     final lastRaw = await _storage.read(key: _hcLastSyncKey);
     state = state.copyWith(
