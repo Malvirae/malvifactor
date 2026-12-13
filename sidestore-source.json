@@ -20,6 +20,15 @@
       "category": "health-fitness",
       "versions": [
         {
+          "version": "2.1.1",
+          "buildVersion": "51",
+          "date": "2026-12-13",
+          "localizedDescription": "Correctif cycle caméra iOS (controllerAlreadyInitialized), nettoyage de l'écran d'erreur et accès direct Étiquette IA (Gemini) depuis le scanner.",
+          "downloadURL": "https://github.com/Malvirae/malvifactor/releases/download/v2.1.1/MalviFactor-ios-unsigned.ipa",
+          "size": 55000000,
+          "minOSVersion": "15.5"
+        },
+        {
           "version": "2.1.0",
           "buildVersion": "50",
           "date": "2026-12-13",

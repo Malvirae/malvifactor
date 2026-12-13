@@ -214,8 +214,8 @@ class _AboutUpdatesScreenState extends ConsumerState<AboutUpdatesScreen> {
       body: FutureBuilder<PackageInfo>(
         future: PackageInfo.fromPlatform(),
         builder: (context, snapshot) {
-          final version = snapshot.data?.version ?? '2.1.0';
-          final buildNumber = snapshot.data?.buildNumber ?? '50';
+          final version = snapshot.data?.version ?? '2.1.1';
+          final buildNumber = snapshot.data?.buildNumber ?? '51';
 
           return ListView(
             padding: EdgeInsets.fromLTRB(16, 12, 16, 32 + bottomSafe),

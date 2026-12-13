@@ -1,9 +1,12 @@
-import 'dart:ui';
-
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'package:malvifactor/features/food_logger/data/barcode_scanner_utils.dart';
+import 'package:malvifactor/features/food_logger/presentation/barcode_scanner_screen.dart';
+import 'package:malvifactor/features/food_logger/presentation/nutrition_label_scanner_screen.dart';
 
 void main() {
   group('BarcodeScannerUtils checksum validation', () {
@@ -281,5 +284,180 @@ void main() {
       expect(rect.height, closeTo(100.0, 0.5));
       expect(rect.center.dx, closeTo(200.0, 0.5));
     });
+  });
+
+  group('BarcodeScannerScreen UI & direct label AI flow', () {
+    testWidgets(
+      'error state hides reticle/guidance pill, shortens AppBar title to Scanner, and keeps 2-button bottom bar',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: const BarcodeScannerScreen(
+                useCameraOverride: true,
+                initialCameraErrorOverride:
+                    'La permission caméra est nécessaire.',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.text('Scanner'), findsOneWidget);
+        expect(find.text('Scanner un code-barres'), findsNothing);
+        expect(find.text('Caméra indisponible'), findsOneWidget);
+        expect(find.text('Réessayer'), findsOneWidget);
+        expect(
+          find.text('Placez un code-barres n’importe où dans l’image'),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('scanner_direct_label_ai_button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('scanner_manual_code_button')),
+          findsOneWidget,
+        );
+        expect(find.text('Étiquette IA'), findsOneWidget);
+        expect(find.text('Saisir code'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'returnRawCodeOnly shows Saisir code and hides Étiquette IA',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: const BarcodeScannerScreen(
+                returnRawCodeOnly: true,
+                useCameraOverride: true,
+                initialCameraErrorOverride: 'Erreur caméra',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(
+          find.byKey(const ValueKey<String>('scanner_manual_code_button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('scanner_direct_label_ai_button')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'tapping Étiquette IA opens camera/gallery picker sheet and pushes NutritionLabelScannerScreen',
+      (tester) async {
+        const imagePickerChannel =
+            MethodChannel('plugins.flutter.io/image_picker');
+        String? lastPickedSource;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          imagePickerChannel,
+          (call) async {
+            if (call.method == 'pickImage') {
+              final args = call.arguments as Map<dynamic, dynamic>?;
+              lastPickedSource = args?['source']?.toString();
+            }
+            return null;
+          },
+        );
+        addTearDown(() {
+          tester.binding.defaultBinaryMessenger
+              .setMockMethodCallHandler(imagePickerChannel, null);
+        });
+
+        tester.view.physicalSize = const Size(1179, 2556);
+        tester.view.devicePixelRatio = 3.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: const BarcodeScannerScreen(
+                useCameraOverride: true,
+                initialCameraErrorOverride: 'Simulateur sans caméra',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('scanner_direct_label_ai_button')),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Scanner une étiquette (IA)'), findsOneWidget);
+        expect(find.text('Prendre une photo'), findsOneWidget);
+        expect(find.text('Choisir depuis la galerie'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('label_source_gallery_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(NutritionLabelScannerScreen), findsOneWidget);
+        expect(find.text('Scanner l’étiquette'), findsOneWidget);
+        expect(lastPickedSource, isNotNull);
+      },
+    );
+
+    testWidgets(
+      'controllerAlreadyInitialized controller error does not show Caméra indisponible and hides scanner overlays',
+      (tester) async {
+        final ctrl = MobileScannerController(autoStart: false);
+        ctrl.value = const MobileScannerState(
+          availableCameras: 1,
+          cameraDirection: CameraFacing.back,
+          isInitialized: true,
+          isRunning: false,
+          size: Size.zero,
+          torchState: TorchState.unavailable,
+          zoomScale: 1.0,
+          error: MobileScannerException(
+            errorCode: MobileScannerErrorCode.controllerAlreadyInitialized,
+            errorDetails: MobileScannerErrorDetails(
+              message: 'Already started',
+            ),
+          ),
+        );
+        addTearDown(ctrl.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: BarcodeScannerScreen(
+                useCameraOverride: true,
+                controllerOverride: ctrl,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.text('Caméra indisponible'), findsNothing);
+        expect(
+          find.text('Placez un code-barres n’importe où dans l’image'),
+          findsNothing,
+        );
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.text('Étiquette IA'), findsOneWidget);
+        expect(find.text('Saisir code'), findsOneWidget);
+      },
+    );
   });
 }

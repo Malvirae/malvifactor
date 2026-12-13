@@ -100,7 +100,7 @@ class MoreScreen extends ConsumerWidget {
       body: FutureBuilder<String>(
         future: OtaUpdateService.getCurrentVersion(),
         builder: (context, versionSnap) {
-          final version = versionSnap.data ?? '2.1.0';
+          final version = versionSnap.data ?? '2.1.1';
           final isIos = !kIsWeb && Platform.isIOS;
 
           return ListView(

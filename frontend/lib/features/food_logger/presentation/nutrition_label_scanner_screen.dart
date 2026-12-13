@@ -18,10 +18,12 @@ class NutritionLabelScannerScreen extends ConsumerStatefulWidget {
     super.key,
     this.barcode,
     this.startManualOnly = false,
+    this.initialImageSource,
   });
 
   final String? barcode;
   final bool startManualOnly;
+  final ImageSource? initialImageSource;
 
   @override
   ConsumerState<NutritionLabelScannerScreen> createState() =>
@@ -56,9 +58,10 @@ class _NutritionLabelScannerScreenState
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _pickAndAnalyze(
-          NutritionOcrService.isSupported
-              ? ImageSource.camera
-              : ImageSource.gallery,
+          widget.initialImageSource ??
+              (NutritionOcrService.isSupported
+                  ? ImageSource.camera
+                  : ImageSource.gallery),
         );
       });
     }
