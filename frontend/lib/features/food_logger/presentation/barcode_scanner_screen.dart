@@ -709,7 +709,6 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
     if (_alreadyInitRecoveryAttempts >= 2) {
       return;
     }
-    _alreadyInitRecoveryAttempts += 1;
 
     await _forceReleasePlatformCamera(ctrl);
     await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -721,8 +720,10 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       return;
     }
 
+    _alreadyInitRecoveryAttempts += 1;
+
     try {
-      await ctrl.start();
+      await ctrl.start().timeout(const Duration(seconds: 3));
     } on MobileScannerException catch (e) {
       if (e.errorCode != MobileScannerErrorCode.controllerAlreadyInitialized &&
           mounted &&
@@ -734,7 +735,7 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
         });
       }
     } catch (_) {
-      // Absorb transient recovery platform errors silently.
+      // Absorb transient recovery platform errors or timeouts silently.
     }
 
     if (mounted && !_disposed && ctrl.value.isRunning && ctrl.value.error == null) {
@@ -742,6 +743,8 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
       _silentRecoveryQueued = false;
       _frameStabilizer.reset();
       _cameraStartedAt = DateTime.now();
+    } else if (mounted && !_disposed) {
+      setState(() {});
     }
   }
 
@@ -767,6 +770,9 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
   Future<void> _retryCamera() async {
     _alreadyInitRecoveryAttempts = 0;
     _silentRecoveryQueued = false;
+    if (mounted && !_disposed) {
+      setState(() {});
+    }
     await _stopCamera(forcePlatformReset: true);
     await Future<void>.delayed(const Duration(milliseconds: 150));
     if (!mounted || _disposed) return;
@@ -1319,7 +1325,8 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen>
                   fit: BoxFit.cover,
                   errorBuilder: (context, error, _) {
                     if (error.errorCode ==
-                        MobileScannerErrorCode.controllerAlreadyInitialized) {
+                            MobileScannerErrorCode.controllerAlreadyInitialized &&
+                        _alreadyInitRecoveryAttempts < 2) {
                       _scheduleSilentAlreadyInitializedRecovery();
                       return const ColoredBox(
                         color: AppColors.background,

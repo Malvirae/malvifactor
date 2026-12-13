@@ -416,8 +416,38 @@ void main() {
     );
 
     testWidgets(
-      'controllerAlreadyInitialized controller error does not show Caméra indisponible and hides scanner overlays',
+      'controllerAlreadyInitialized shows silent recovery spinner while attempts < 2, then falls back to Caméra indisponible with Réessayer',
       (tester) async {
+        const scannerMethodChannel = MethodChannel(
+          'dev.steenbakker.mobile_scanner/scanner/method',
+        );
+        const scannerEventChannel = MethodChannel(
+          'dev.steenbakker.mobile_scanner/scanner/event',
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          scannerMethodChannel,
+          (call) async {
+            if (call.method == 'state') return 1; // authorized
+            if (call.method == 'start') {
+              throw PlatformException(
+                code: 'MOBILE_SCANNER_ALREADY_STARTED_ERROR',
+                message: 'The scanner was already started.',
+              );
+            }
+            return null;
+          },
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          scannerEventChannel,
+          (_) async => null,
+        );
+        addTearDown(() {
+          tester.binding.defaultBinaryMessenger
+              .setMockMethodCallHandler(scannerMethodChannel, null);
+          tester.binding.defaultBinaryMessenger
+              .setMockMethodCallHandler(scannerEventChannel, null);
+        });
+
         final ctrl = MobileScannerController(autoStart: false);
         ctrl.value = const MobileScannerState(
           availableCameras: 1,
@@ -448,14 +478,28 @@ void main() {
           ),
         );
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 50));
 
+        // Phase 1: during initial recovery attempts (< 2), spinner is shown and error panel stays hidden.
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
         expect(find.text('Caméra indisponible'), findsNothing);
         expect(
           find.text('Placez un code-barres n’importe où dans l’image'),
           findsNothing,
         );
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+        // Phase 2: once the 2 attempts are exhausted, falls back to standard error panel with Réessayer.
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text('Caméra indisponible'), findsOneWidget);
+        expect(find.text('Réessayer'), findsOneWidget);
+        expect(
+          find.text('Placez un code-barres n’importe où dans l’image'),
+          findsNothing,
+        );
         expect(find.text('Étiquette IA'), findsOneWidget);
         expect(find.text('Saisir code'), findsOneWidget);
       },
